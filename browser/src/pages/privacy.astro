@@ -34,12 +34,14 @@ import "../styles/system.css";
       session replay on pages where it loads. The Kitchen disables PostHog and
       Clarity.
     </p>
-    <p>
-      Read the <a href="https://posthog.com/privacy">PostHog privacy policy</a>
-      and the <a href="https://privacy.microsoft.com/privacystatement"
-        >Microsoft privacy statement</a
-      >.
-    </p>
+    <ul>
+      <li><a href="https://posthog.com/privacy">PostHog privacy policy</a></li>
+      <li>
+        <a href="https://privacy.microsoft.com/privacystatement"
+          >Microsoft privacy statement</a
+        >
+      </li>
+    </ul>
 
     <h2>Newsletter and feedback</h2>
     <p>
@@ -73,6 +75,12 @@ import "../styles/system.css";
     color: var(--fg-soft);
     line-height: 1.7;
     margin: 0 0 var(--s-4);
+  }
+
+  ul {
+    list-style: disc;
+    padding-inline-start: var(--s-5);
+    line-height: 1.7;
   }
 
   a {

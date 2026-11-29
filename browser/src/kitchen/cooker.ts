@@ -162,6 +162,19 @@ function finishedCooking(data: Extract<FromWorker, { type: "done" }>) {
   if (data.reason === "finished" && step > 0)
     trackKitchenEvent("cook_completed");
 }
+function finishedGenerating(text: string) {
+  if (phase !== "generating") return;
+  timersOff();
+  if (output) output.textContent = text || "[No continuation produced.]";
+  phase = "ready";
+  el("chat-status").textContent =
+    "Actual output from your cooked model. Its weights did not change during generation.";
+  update();
+  const log = el("chat-log");
+  log.scrollTop = log.scrollHeight;
+  if (text) trackKitchenOutcome("table_generated");
+}
+
 function createWorker() {
   worker?.terminate();
   const current = new Worker(new URL("../worker.ts", import.meta.url), {
@@ -198,16 +211,7 @@ function createWorker() {
         "Generation stopped. Your trained weights are restored; try a shorter opening.";
       update();
     } else if (data.type === "sample_done" || data.type === "sample") {
-      if (phase !== "generating") return;
-      timersOff();
-      if (output)
-        output.textContent = data.text || "[No continuation produced.]";
-      phase = "ready";
-      el("chat-status").textContent =
-        "Actual output from your cooked model. Its weights did not change during generation.";
-      update();
-      el("chat-log").scrollTop = el("chat-log").scrollHeight;
-      if (data.text) trackKitchenOutcome("table_generated");
+      finishedGenerating(data.text);
     } else if (data.type === "error")
       failure(
         `Cooking failed: ${data.message}. Your ingredients are still available.`,

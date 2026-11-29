@@ -107,7 +107,7 @@ try {
               clearTimeout(this.pending);
               emit({
                 type: "checkpoint",
-                state: snapshot(8),
+                state: snapshot(window.__cookStopStep ?? 8),
               });
               emit({ type: "done", reason: "stopped" });
             }
@@ -158,6 +158,25 @@ try {
       await page.locator("#cook-step").isEnabled(),
       "Prepared batch cannot cook",
     );
+    if (!live) {
+      await page.evaluate(() => {
+        window.__cookStopStep = 0;
+      });
+      await page.locator("#cook-step").click();
+      await page.locator("#stop-cook").click();
+      await page.waitForFunction(
+        () => document.querySelector("#download-cooked").disabled === false,
+      );
+      const emptyDownload = page.waitForEvent("download");
+      await page.evaluate(() =>
+        document.querySelector("#download-cooked").click(),
+      );
+      await emptyDownload;
+      assertEqual.deepEqual(await trackedEvents(), []);
+      await page.evaluate(() => {
+        delete window.__cookStopStep;
+      });
+    }
     const start = Date.now();
     await page.locator("#cook-step").click();
     await page.waitForFunction(
