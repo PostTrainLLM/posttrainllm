@@ -14,6 +14,11 @@ const browserLogger = await readFile(
   "utf8",
 );
 
+const kitchen = await readFile(
+  new URL("../pages/articles/how-to-cook-an-llm.astro", import.meta.url),
+  "utf8",
+);
+
 describe("App Health browser analytics", () => {
   it("loads the origin-bound tracker once behind the telemetry flag", () => {
     expect(layout.match(/health\.sassmaker\.com\/tracker\.js/g)).toHaveLength(
@@ -27,6 +32,14 @@ describe("App Health browser analytics", () => {
     );
     expect(layout).toContain(
       'data-endpoint="https://ingest.sassmaker.com/v1/browser"',
+    );
+  });
+
+  it("enables browser events alone on the Kitchen without replay or browser logs", () => {
+    expect(kitchen).toMatch(/telemetry=\{false\}\s+appHealthOnly/);
+    expect(layout).toContain("(telemetry || appHealthOnly) && (");
+    expect(layout).toContain(
+      'telemetry && <script is:inline src="/app-health-log.js"',
     );
   });
 

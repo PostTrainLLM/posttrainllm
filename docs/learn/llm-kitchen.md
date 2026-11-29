@@ -114,6 +114,24 @@ does **not** reproduce the article's SFT/DPO scenes or promise a usable dinner
 assistant from the tiny teaching batch. Real post-training belongs in the
 [Mac fine-tuning guide](https://posttrainllm.com/fine-tune-llm-on-mac) and bounded native learning paths.
 
+## Kitchen analytics
+
+The Kitchen uses App Health for page visits and named outcomes. PostHog,
+Clarity, and the browser error logger stay off on this route. The event
+calls include only names:
+
+- `cook_completed` after a completed run with at least one optimizer step.
+- `table_generated` after a trained checkpoint produces a continuation.
+- `checkpoint_exported` when a trained checkpoint download starts.
+- `kitchen_completed` on the first generation or export for that cooked model.
+
+A run stopped before its step limit can still produce a trained checkpoint.
+Its generation or export can count toward `kitchen_completed`. A stopped run
+does not emit `cook_completed`.
+
+Training text, prompts, generated text, and weights stay in the browser.
+See the [website privacy policy](https://posttrainllm.com/privacy).
+
 ## Sources
 
 - [Hugging Face: pre-training and fine-tuning](https://huggingface.co/learn/llm-course/chapter1/4)
@@ -123,7 +141,6 @@ assistant from the tiny teaching batch. Real post-training belongs in the
 The article is a newly authorized learning surface tracked in
 [Issue #182](https://github.com/PostTrainLLM/posttrainllm/issues/182), not a fresh
 model experiment or reactivation of parked WebGPU work.
-
 
 ## Animated scenes and real cooking
 
@@ -163,7 +180,6 @@ the growing transcript scrolls inside its own region. Expanded evidence can grow
 beyond the first viewport. `browser/scripts/kitchen-viewport-audit.mjs` measures
 primary interactions and navigation at desktop, laptop, tablet, and phone sizes;
 the journey and chat audits verify that compact composition preserves behavior.
-
 
 ## Whole-journey usability contract
 

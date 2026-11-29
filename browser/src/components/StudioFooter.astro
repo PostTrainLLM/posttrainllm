@@ -35,7 +35,10 @@ const config = {
     src: "/footer-art/posttrainllm.webp",
     alt: "A pixel-art workshop at night with a distillation furnace, ingredient jars, cat and owl models under glass, and an open notebook on a wooden workbench.",
   },
-  groups,
+  groups: [
+    ...groups,
+    { title: "site", links: [{ label: "Privacy", href: "/privacy" }] },
+  ],
   legal:
     "Every performance figure on this site was measured on a single Apple M5 Pro (18-core GPU) with 48 GB unified memory — one machine, no cluster, no cloud. Model-quality numbers are on frozen, documented evals; where a result is a candidate and not shipped, the page says so. Built in the open by one developer. MIT-licensed.",
 };
