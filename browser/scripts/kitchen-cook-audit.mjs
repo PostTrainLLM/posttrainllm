@@ -4,6 +4,7 @@ await mkdir(
   { recursive: true },
 );
 // Real verification uses ONE optimizer step; UI/lifecycle uses a controlled worker.
+import assertEqual from "node:assert/strict";
 import { chromium } from "playwright";
 import { writeFile, readFile } from "node:fs/promises";
 const live = process.env.LIVE_COOK === "1";
@@ -22,11 +23,31 @@ const assert = (value, message) => {
   if (!value) throw new Error(message);
 };
 try {
-  for (const width of live ? [1366] : [1366, 390]) {
+  for (const width of live ? [390, 768, 1440] : [1366, 390]) {
     const context = await browser.newContext({
-      viewport: { width, height: width === 390 ? 844 : 768 },
+      viewport: {
+        width,
+        height:
+          width === 390
+            ? 844
+            : width === 768
+              ? 1024
+              : width === 1440
+                ? 900
+                : 768,
+      },
       reducedMotion: "reduce",
     });
+    // Observe the tracker API without counting these fixtures as visitor activity.
+    await context.route("https://ingest.sassmaker.com/**", (route) =>
+      route.abort(),
+    );
+    await context.route("https://health.sassmaker.com/tracker.js", (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: "window.kitchenEvents = []; window.appHealth = { track: (...args) => window.kitchenEvents.push(args) };",
+      }),
+    );
     await context.addInitScript(
       ({ live }) => {
         const Real = window.Worker;
@@ -120,6 +141,12 @@ try {
     await page.goto(
       `${process.env.KITCHEN_URL || "http://127.0.0.1:4173"}/articles/how-to-cook-an-llm`,
     );
+    const trackedEvents = () => page.evaluate(() => window.kitchenEvents);
+    assertEqual.deepEqual(await trackedEvents(), []);
+    assertEqual.equal(
+      await page.locator('script[src="/app-health-log.js"]').count(),
+      0,
+    );
     await page.locator("[data-opening-source=explanation]").check();
     await page.locator(".start-journey").click();
     await page.locator("#chop-preview").click();
@@ -141,12 +168,13 @@ try {
       (await page.locator("#cook-loss").textContent()) !== "—",
       "No actual progress",
     );
+    assertEqual.deepEqual(await trackedEvents(), [["cook_completed"]]);
     const stoveNav = await page.locator("#scene-controls").boundingBox();
     await page.screenshot({
       path: `${process.env.KITCHEN_EVIDENCE_DIR || "../artifacts/design/llm-kitchen"}/stove-ready-${width}.png`,
     });
     assert(
-      stoveNav.y + stoveNav.height <= (width === 390 ? 844 : 768),
+      stoveNav.y + stoveNav.height <= page.viewportSize().height,
       "Cooked stove navigation below viewport",
     );
     if (!live) {
@@ -197,6 +225,13 @@ try {
       await download.saveAs(
         `${process.env.KITCHEN_EVIDENCE_DIR || "../artifacts/design/llm-kitchen"}/one-step-kitchen.tinygpt`,
       );
+    const expectedEvents = [
+      ["cook_completed"],
+      ["table_generated"],
+      ["kitchen_completed"],
+      ["checkpoint_exported"],
+    ];
+    assertEqual.deepEqual(await trackedEvents(), expectedEvents);
     const controls = await page.locator("#send-chat").boundingBox();
     const nav = await page.locator("#scene-controls").boundingBox();
     console.log({ width, controls, nav });
@@ -204,11 +239,11 @@ try {
       path: `${process.env.KITCHEN_EVIDENCE_DIR || "../artifacts/design/llm-kitchen"}/cooked-${width}.png`,
     });
     assert(
-      controls.y + controls.height <= (width === 390 ? 844 : 768),
+      controls.y + controls.height <= page.viewportSize().height,
       "Final generation below viewport",
     );
     assert(
-      nav.y + nav.height <= (width === 390 ? 844 : 768),
+      nav.y + nav.height <= page.viewportSize().height,
       "Final navigation below viewport",
     );
     await page.screenshot({
@@ -254,7 +289,9 @@ try {
         "Failed runtime retained a dead composer",
       );
     }
+    assertEqual.deepEqual(await trackedEvents(), expectedEvents);
     await page.reload();
+    assertEqual.deepEqual(await trackedEvents(), []);
     assert(
       await page.locator("#send-chat").isDisabled(),
       "Reload silently restored invented model",

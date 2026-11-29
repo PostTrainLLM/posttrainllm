@@ -11,6 +11,7 @@ import { authoredHtmlToMarkdown } from "../lib/authored-markdown.mjs";
 import devlog from "../content/public/devlog.html?raw";
 import roadmap from "../content/public/roadmap.html?raw";
 import speedup from "../content/public/speedup.html?raw";
+import privacySource from "../pages/privacy.astro?raw";
 import webgpu from "../content/public/webgpu-test.html?raw";
 import playground from "../content/public/playground.html?raw";
 import specialistSource from "../components/SpecialistLabs.astro?raw";
@@ -674,6 +675,11 @@ publicMarkdownSources["/leaderboard"] = literalFragment(
 
 import { benchmarkMarkdown } from "./benchmark-markdown";
 Object.assign(publicMarkdownSources, benchmarkMarkdown);
+
+publicMarkdownSources["/privacy"] = literalFragment(
+  privacySource,
+  /<main\b[^>]*>([\s\S]*?)<\/main>/,
+);
 
 import { learningMarkdown } from "./learning-markdown";
 Object.assign(publicMarkdownSources, learningMarkdown);

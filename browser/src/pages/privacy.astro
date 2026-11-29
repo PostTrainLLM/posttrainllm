@@ -1,0 +1,83 @@
+---
+import Default from "../layouts/Default.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import "../styles/system.css";
+---
+
+<Default
+  title="Privacy | PostTrainLLM"
+  description="What PostTrainLLM processes locally, what the website measures, and what you send when you subscribe or leave feedback."
+  telemetry={false}
+>
+  <SiteHeader mode="instrument" active="none" />
+  <main id="main" class="privacy">
+    <h1>Privacy</h1>
+    <p>
+      The Kitchen trains and runs its model in your browser. The batch you
+      prepare, your prompt, generated text and model weights stay there.
+      Exporting a checkpoint downloads a file to your device. It contains the
+      prepared training text and model weights, so review it before sharing.
+    </p>
+
+    <h2>Website analytics</h2>
+    <p>
+      The Kitchen uses App Health for visits and counts when a cook finishes, a
+      trained model generates text, or a checkpoint download starts. The events
+      carry action names rather than training material or model output. App
+      Health recognizes returning browsers with a site-scoped identifier stored
+      in your browser. Clearing site data resets that identifier.
+    </p>
+    <p>
+      Elsewhere on the site, we use App Health for visits, selected
+      interactions, browser errors and performance. PostHog measures page views
+      and usage. Microsoft Clarity can collect interaction data for heatmaps and
+      session replay on pages where it loads. The Kitchen disables PostHog and
+      Clarity.
+    </p>
+    <p>
+      Read the <a href="https://posthog.com/privacy">PostHog privacy policy</a>
+      and the <a href="https://privacy.microsoft.com/privacystatement"
+        >Microsoft privacy statement</a
+      >.
+    </p>
+
+    <h2>Newsletter and feedback</h2>
+    <p>
+      If you subscribe, the form sends your email address to SaaS Maker. If you
+      submit feedback, the form sends your message, the page address, and any
+      contact details or screenshot you choose to include. See the
+      <a href="https://sassmaker.com/privacy">SaaS Maker privacy policy</a>
+      for its handling of those submissions and for privacy contact details.
+    </p>
+  </main>
+</Default>
+
+<style>
+  .privacy {
+    width: min(var(--measure), calc(100% - 2 * var(--gutter)));
+    margin-inline: auto;
+    padding-block: var(--s-8) var(--s-9);
+  }
+
+  h1 {
+    font: 700 var(--step-5) / 1.05 var(--font-display);
+    margin: 0 0 var(--s-5);
+  }
+
+  h2 {
+    font: 650 var(--step-2) / 1.2 var(--font-display);
+    margin: var(--s-7) 0 var(--s-3);
+  }
+
+  p {
+    color: var(--fg-soft);
+    line-height: 1.7;
+    margin: 0 0 var(--s-4);
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+</style>

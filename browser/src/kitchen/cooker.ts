@@ -4,6 +4,19 @@
 import { preparedBatch } from "./article";
 import { cookingCorpus, kitchenConfig, kitchenModelFile } from "./cook-model";
 import type { FromWorker, ToWorker } from "../types";
+
+type KitchenEvent =
+  | "cook_completed"
+  | "table_generated"
+  | "checkpoint_exported"
+  | "kitchen_completed";
+
+function trackKitchenEvent(event: KitchenEvent) {
+  const { appHealth } = window as Window & {
+    appHealth?: { track: (event: KitchenEvent) => void };
+  };
+  appHealth?.track(event);
+}
 const el = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -14,10 +27,26 @@ let checkpoint: ArrayBuffer | null = null;
 let cookedBatch = "";
 let corpus = "";
 let canContinue = false;
+let kitchenOutcomeRecorded = false;
 let output: HTMLElement | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let killTimer: ReturnType<typeof setTimeout> | undefined;
 let points: { step: number; loss: number }[] = [];
+function trainedStepCount() {
+  return checkpoint && checkpoint.byteLength >= 4
+    ? new DataView(checkpoint).getInt32(0, true)
+    : 0;
+}
+
+function trackKitchenOutcome(event: "table_generated" | "checkpoint_exported") {
+  if (trainedStepCount() <= 0) return;
+  trackKitchenEvent(event);
+  if (!kitchenOutcomeRecorded) {
+    kitchenOutcomeRecorded = true;
+    trackKitchenEvent("kitchen_completed");
+  }
+}
+
 function timersOff() {
   clearTimeout(timer);
   clearTimeout(killTimer);
@@ -119,16 +148,19 @@ function finishedCooking(data: Extract<FromWorker, { type: "done" }>) {
     failure("Cooking ended without a checkpoint. Try again.");
     return;
   }
+  const step = trainedStepCount();
   phase = "ready";
   canContinue = true;
   el("cook-status").textContent =
-    `${data.reason === "stopped" ? "Heat off" : "Cooked"} · ${new DataView(checkpoint).getInt32(0, true)} optimizer steps. Taste your model at the table, or keep cooking.`;
+    `${data.reason === "stopped" ? "Heat off" : "Cooked"} · ${step} optimizer steps. Taste your model at the table, or keep cooking.`;
   el("chat-status").textContent =
-    new DataView(checkpoint).getInt32(0, true) === 0
+    step === 0
       ? "No update ran yet: these weights are still random. Keep cooking at the stove to train them."
       : "Your cooked weights are ready. Start with words from your batch; this is a tiny text generator.";
   el("chat-log").replaceChildren();
   update();
+  if (data.reason === "finished" && step > 0)
+    trackKitchenEvent("cook_completed");
 }
 function createWorker() {
   worker?.terminate();
@@ -166,6 +198,7 @@ function createWorker() {
         "Generation stopped. Your trained weights are restored; try a shorter opening.";
       update();
     } else if (data.type === "sample_done" || data.type === "sample") {
+      if (phase !== "generating") return;
       timersOff();
       if (output)
         output.textContent = data.text || "[No continuation produced.]";
@@ -174,6 +207,7 @@ function createWorker() {
         "Actual output from your cooked model. Its weights did not change during generation.";
       update();
       el("chat-log").scrollTop = el("chat-log").scrollHeight;
+      if (data.text) trackKitchenOutcome("table_generated");
     } else if (data.type === "error")
       failure(
         `Cooking failed: ${data.message}. Your ingredients are still available.`,
@@ -199,6 +233,7 @@ function train(continuing: boolean) {
       corpus = cookingCorpus(cookedBatch);
       points = [];
       checkpoint = null;
+      kitchenOutcomeRecorded = false;
       canContinue = false;
       createWorker();
     }
@@ -311,6 +346,7 @@ button("download-cooked").addEventListener("click", () => {
   link.download = "my-kitchen-model.tinygpt";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  trackKitchenOutcome("checkpoint_exported");
 });
 window.addEventListener("pagehide", () => {
   timersOff();

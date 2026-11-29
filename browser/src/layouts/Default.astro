@@ -56,6 +56,8 @@ export interface Props {
   noindex?: boolean;
   /** Disable all third-party telemetry on pages containing private local input. */
   telemetry?: boolean;
+  /** Allow App Health analytics without replay, Web Vitals, or form/error logs. */
+  appHealthOnly?: boolean;
 }
 
 const {
@@ -71,6 +73,7 @@ const {
   loadFonts: _loadFonts = true,
   noindex = false,
   telemetry = true,
+  appHealthOnly = false,
 } = Astro.props;
 
 const ORIGIN = "https://posttrainllm.com";
@@ -273,7 +276,7 @@ const clarityLoader = telemetry
     -->
     <script is:inline set:html={clarityLoader} />
     {
-      telemetry && (
+      (telemetry || appHealthOnly) && (
         <script
           is:inline
           defer
