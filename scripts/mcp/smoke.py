@@ -16,7 +16,7 @@ def main() -> int:
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "_meta": meta},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "_meta": meta},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_recipes", "arguments": {}}, "_meta": meta},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_recipes"}, "_meta": meta},
         {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_recipe", "arguments": {"recipe_id": "lora"}}, "_meta": meta},
         {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "list_learning_paths", "arguments": {}}, "_meta": meta},
         {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "get_learning_path", "arguments": {"path_id": "runtime-and-agents"}}, "_meta": meta},

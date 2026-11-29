@@ -24,11 +24,13 @@ TOOLS = [
     {
         "name": "list_recipes",
         "description": "List retained PostTrainLLM recipes and their dispositions. Does not start or authorize an experiment.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_recipe",
         "description": "Read one retained recipe by its catalog ID.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
             "properties": {"recipe_id": {"type": "string", "description": "An ID returned by list_recipes."}},
@@ -39,11 +41,13 @@ TOOLS = [
     {
         "name": "list_learning_paths",
         "description": "List the curated learning paths and their prerequisites.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_learning_path",
         "description": "Read one curated learning path by its catalog ID.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
             "properties": {"path_id": {"type": "string", "description": "An ID returned by list_learning_paths."}},
@@ -62,7 +66,7 @@ def _registry(path: Path) -> dict[str, Any]:
     return value
 
 
-def _find(items: Any, key: str, wanted: Any) -> dict[str, Any] | None:
+def _find(items: Any, wanted: Any) -> dict[str, Any] | None:
     if not isinstance(wanted, str) or not wanted or len(wanted) > 100:
         return None
     if not isinstance(items, list):
@@ -74,7 +78,7 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     args = arguments if isinstance(arguments, dict) else {}
     expected = {"list_recipes": set(), "get_recipe": {"recipe_id"},
                 "list_learning_paths": set(), "get_learning_path": {"path_id"}}
-    if name not in expected:
+    if not isinstance(name, str) or name not in expected:
         return {"resultType": "complete", "content": [{"type": "text", "text": "Unknown tool."}], "isError": True}
     if not isinstance(arguments, dict) or set(args) != expected[name]:
         return {"resultType": "complete", "content": [{"type": "text", "text": "Invalid tool arguments."}], "isError": True}
@@ -85,7 +89,7 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
                   for r in recipes if isinstance(r, dict)]
         result = {"recipes": items}
     elif name == "get_recipe":
-        item = _find(_registry(RECIPE_REGISTRY).get("recipes", []), "id", args.get("recipe_id"))
+        item = _find(_registry(RECIPE_REGISTRY).get("recipes", []), args.get("recipe_id"))
         if item is None:
             return {"content": [{"type": "text", "text": "Recipe not found."}], "isError": True}
         result = {"recipe": item}
@@ -96,7 +100,7 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
                   for p in paths if isinstance(p, dict)]
         result = {"paths": items}
     elif name == "get_learning_path":
-        item = _find(_registry(PATH_REGISTRY).get("paths", []), "id", args.get("path_id"))
+        item = _find(_registry(PATH_REGISTRY).get("paths", []), args.get("path_id"))
         if item is None:
             return {"content": [{"type": "text", "text": "Learning path not found."}], "isError": True}
         result = {"path": item}
@@ -151,7 +155,7 @@ def _handle(message: Any) -> dict[str, Any] | None:
         result = {"resultType": "complete", "tools": TOOLS}
     elif method == "tools/call":
         params = message.get("params", {})
-        result = _tool_call(params.get("name"), params.get("arguments"))
+        result = _tool_call(params.get("name"), params.get("arguments", {}))
     else:
         return {"jsonrpc": "2.0", "id": request_id,
                 "error": {"code": -32601, "message": "Method not found"}}
