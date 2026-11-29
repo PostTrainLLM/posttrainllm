@@ -96,78 +96,15 @@ def _find(items: Any, wanted: Any) -> dict[str, Any] | None:
     )
 
 
-def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
-    args = arguments if isinstance(arguments, dict) else {}
-    expected = {
-        "list_recipes": set(),
-        "get_recipe": {"recipe_id"},
-        "list_learning_paths": set(),
-        "get_learning_path": {"path_id"},
+def _tool_error(message: str) -> dict[str, Any]:
+    return {
+        "resultType": "complete",
+        "content": [{"type": "text", "text": message}],
+        "isError": True,
     }
-    if not isinstance(name, str) or name not in expected:
-        return {
-            "resultType": "complete",
-            "content": [{"type": "text", "text": "Unknown tool."}],
-            "isError": True,
-        }
-    if not isinstance(arguments, dict) or set(args) != expected[name]:
-        return {
-            "resultType": "complete",
-            "content": [{"type": "text", "text": "Invalid tool arguments."}],
-            "isError": True,
-        }
-    if name == "list_recipes":
-        recipes = _registry(RECIPE_REGISTRY).get("recipes", [])
-        items = [
-            {
-                "id": r.get("id"),
-                "title": r.get("title"),
-                "status": r.get("status"),
-                "target": r.get("target"),
-                "learning_path": r.get("learning_path"),
-            }
-            for r in recipes
-            if isinstance(r, dict)
-        ]
-        result = {"recipes": items}
-    elif name == "get_recipe":
-        item = _find(
-            _registry(RECIPE_REGISTRY).get("recipes", []), args.get("recipe_id")
-        )
-        if item is None:
-            return {
-                "content": [{"type": "text", "text": "Recipe not found."}],
-                "isError": True,
-            }
-        result = {"recipe": item}
-    elif name == "list_learning_paths":
-        paths = _registry(PATH_REGISTRY).get("paths", [])
-        items = [
-            {
-                "id": p.get("id"),
-                "title": p.get("title"),
-                "prerequisites": p.get("prerequisites"),
-                "mastery_gate": p.get("mastery_gate"),
-                "cli_commands": p.get("cli_commands"),
-            }
-            for p in paths
-            if isinstance(p, dict)
-        ]
-        result = {"paths": items}
-    elif name == "get_learning_path":
-        item = _find(_registry(PATH_REGISTRY).get("paths", []), args.get("path_id"))
-        if item is None:
-            return {
-                "content": [{"type": "text", "text": "Learning path not found."}],
-                "isError": True,
-            }
-        result = {"path": item}
-    else:  # guarded by the name check above
-        return {
-            "resultType": "complete",
-            "content": [{"type": "text", "text": "Unknown tool."}],
-            "isError": True,
-        }
+
+
+def _tool_success(result: dict[str, Any]) -> dict[str, Any]:
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     return {
         "resultType": "complete",
@@ -176,97 +113,183 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     }
 
 
-def _handle(message: Any) -> dict[str, Any] | None:
+def _list_recipes(_: dict[str, Any]) -> dict[str, Any]:
+    recipes = _registry(RECIPE_REGISTRY).get("recipes", [])
+    items = [
+        {
+            "id": recipe.get("id"),
+            "title": recipe.get("title"),
+            "status": recipe.get("status"),
+            "target": recipe.get("target"),
+            "learning_path": recipe.get("learning_path"),
+        }
+        for recipe in recipes
+        if isinstance(recipe, dict)
+    ]
+    return {"recipes": items}
+
+
+def _get_recipe(args: dict[str, Any]) -> dict[str, Any]:
+    item = _find(_registry(RECIPE_REGISTRY).get("recipes", []), args.get("recipe_id"))
+    return {"recipe": item} if item is not None else _tool_error("Recipe not found.")
+
+
+def _list_learning_paths(_: dict[str, Any]) -> dict[str, Any]:
+    paths = _registry(PATH_REGISTRY).get("paths", [])
+    items = [
+        {
+            "id": path.get("id"),
+            "title": path.get("title"),
+            "prerequisites": path.get("prerequisites"),
+            "mastery_gate": path.get("mastery_gate"),
+            "cli_commands": path.get("cli_commands"),
+        }
+        for path in paths
+        if isinstance(path, dict)
+    ]
+    return {"paths": items}
+
+
+def _get_learning_path(args: dict[str, Any]) -> dict[str, Any]:
+    item = _find(_registry(PATH_REGISTRY).get("paths", []), args.get("path_id"))
+    return (
+        {"path": item} if item is not None else _tool_error("Learning path not found.")
+    )
+
+
+TOOL_ARGUMENTS = {
+    "list_recipes": set(),
+    "get_recipe": {"recipe_id"},
+    "list_learning_paths": set(),
+    "get_learning_path": {"path_id"},
+}
+TOOL_HANDLERS = {
+    "list_recipes": _list_recipes,
+    "get_recipe": _get_recipe,
+    "list_learning_paths": _list_learning_paths,
+    "get_learning_path": _get_learning_path,
+}
+
+
+def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
+    if not isinstance(name, str) or name not in TOOL_ARGUMENTS:
+        return _tool_error("Unknown tool.")
+    if not isinstance(arguments, dict) or set(arguments) != TOOL_ARGUMENTS[name]:
+        return _tool_error("Invalid tool arguments.")
+    result = TOOL_HANDLERS[name](arguments)
+    return result if result.get("isError") else _tool_success(result)
+
+
+def _error_response(
+    request_id: Any, code: int, message: str, data: Any = None
+) -> dict[str, Any]:
+    error = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
+def _initialize(request_id: Any, params: Any) -> dict[str, Any]:
     global legacy_session
+    params = params if isinstance(params, dict) else {}
+    requested = params.get("protocolVersion", LEGACY_PROTOCOL_VERSION)
+    if requested != LEGACY_PROTOCOL_VERSION:
+        return _error_response(
+            request_id,
+            -32602,
+            "Legacy protocol version not supported",
+            {
+                "supported": [PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION],
+                "requested": requested,
+            },
+        )
+    legacy_session = True
+    result = {
+        "protocolVersion": LEGACY_PROTOCOL_VERSION,
+        "capabilities": {"tools": {"listChanged": False}},
+        "serverInfo": SERVER_INFO,
+        "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
+    }
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def _modern_metadata_error(request_id: Any, metadata: Any) -> dict[str, Any] | None:
+    metadata = metadata if isinstance(metadata, dict) else {}
+    requested = metadata.get("io.modelcontextprotocol/protocolVersion")
+    if requested != PROTOCOL_VERSION:
+        return _error_response(
+            request_id,
+            -32022,
+            "Unsupported protocol version",
+            {"supported": [PROTOCOL_VERSION], "requested": requested},
+        )
+    if not isinstance(metadata.get("io.modelcontextprotocol/clientCapabilities"), dict):
+        return _error_response(
+            request_id, -32602, "Missing client capabilities metadata"
+        )
+    return None
+
+
+def _discover(request_id: Any) -> dict[str, Any]:
+    result = {
+        "protocolVersions": [PROTOCOL_VERSION],
+        "capabilities": {"tools": {}},
+        "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
+    }
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": result,
+        "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
+    }
+
+
+def _tool_list(_: Any) -> dict[str, Any]:
+    return {"resultType": "complete", "tools": TOOLS}
+
+
+def _tool_dispatch(params: Any) -> dict[str, Any]:
+    params = params if isinstance(params, dict) else {}
+    return _tool_call(params.get("name"), params.get("arguments", {}))
+
+
+def _ping(_: Any) -> dict[str, Any]:
+    return {}
+
+
+METHOD_HANDLERS = {
+    "ping": _ping,
+    "tools/list": _tool_list,
+    "tools/call": _tool_dispatch,
+}
+
+
+def _method_result(request_id: Any, method: str, params: Any) -> dict[str, Any]:
+    if method == "server/discover":
+        return _discover(request_id)
+    handler = METHOD_HANDLERS.get(method)
+    if handler is None:
+        return _error_response(request_id, -32601, "Method not found")
+    response = {"jsonrpc": "2.0", "id": request_id, "result": handler(params)}
+    if not legacy_session:
+        response["_meta"] = {"io.modelcontextprotocol/serverInfo": SERVER_INFO}
+    return response
+
+
+def _handle(message: Any) -> dict[str, Any] | None:
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return None
     method = message.get("method")
     request_id = message.get("id")
-    if method is None:
+    if method is None or request_id is None:
         return None
-    if request_id is None:
-        return None  # notification
-    metadata = message.get("_meta", {})
     if method == "initialize":
-        params = message.get("params", {})
-        requested = params.get("protocolVersion", LEGACY_PROTOCOL_VERSION)
-        if requested != LEGACY_PROTOCOL_VERSION:
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "error": {
-                    "code": -32602,
-                    "message": "Legacy protocol version not supported",
-                    "data": {
-                        "supported": [PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION],
-                        "requested": requested,
-                    },
-                },
-            }
-        legacy_session = True
-        result = {
-            "protocolVersion": LEGACY_PROTOCOL_VERSION,
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": SERVER_INFO,
-            "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
-        }
-        response = {"jsonrpc": "2.0", "id": request_id, "result": result}
-        return response
+        return _initialize(request_id, message.get("params"))
     if not legacy_session:
-        requested = (
-            metadata.get("io.modelcontextprotocol/protocolVersion")
-            if isinstance(metadata, dict)
-            else None
-        )
-        if requested != PROTOCOL_VERSION:
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "error": {
-                    "code": -32022,
-                    "message": "Unsupported protocol version",
-                    "data": {"supported": [PROTOCOL_VERSION], "requested": requested},
-                },
-            }
-        if not isinstance(
-            metadata.get("io.modelcontextprotocol/clientCapabilities"), dict
-        ):
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "error": {
-                    "code": -32602,
-                    "message": "Missing client capabilities metadata",
-                },
-            }
-    if method == "server/discover":
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {
-                "protocolVersions": [PROTOCOL_VERSION],
-                "capabilities": {"tools": {}},
-                "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
-            },
-            "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
-        }
-    if method == "ping":
-        result = {}
-    elif method == "tools/list":
-        result = {"resultType": "complete", "tools": TOOLS}
-    elif method == "tools/call":
-        params = message.get("params", {})
-        result = _tool_call(params.get("name"), params.get("arguments", {}))
-    else:
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": -32601, "message": "Method not found"},
-        }
-    response = {"jsonrpc": "2.0", "id": request_id, "result": result}
-    if not legacy_session:
-        response["_meta"] = {"io.modelcontextprotocol/serverInfo": SERVER_INFO}
-    return response
+        error = _modern_metadata_error(request_id, message.get("_meta"))
+        if error is not None:
+            return error
+    return _method_result(request_id, method, message.get("params"))
 
 
 def main() -> int:

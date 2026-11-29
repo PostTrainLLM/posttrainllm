@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
 
 
-def main() -> int:
+def _modern_requests() -> list[dict[str, object]]:
     meta = {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
@@ -65,9 +65,14 @@ def main() -> int:
             "_meta": meta,
         },
     ]
+    return requests
+
+
+def _run_server(requests: list[dict[str, object]]) -> list[dict[str, object]]:
+    payload = "".join(json.dumps(request) + "\n" for request in requests)
     proc = subprocess.run(
         [sys.executable, str(SERVER)],
-        input="".join(json.dumps(r) + "\n" for r in requests),
+        input=payload,
         text=True,
         capture_output=True,
         cwd=ROOT,
@@ -75,7 +80,11 @@ def main() -> int:
         timeout=5,
     )
     assert not proc.stderr, proc.stderr
-    responses = [json.loads(line) for line in proc.stdout.splitlines()]
+    return [json.loads(line) for line in proc.stdout.splitlines()]
+
+
+def _check_modern() -> None:
+    responses = _run_server(_modern_requests())
     assert [r["id"] for r in responses] == [1, 2, 3, 4, 5, 6, 7, 8], responses
     assert responses[0]["result"]["protocolVersions"] == ["2026-07-28"]
     assert (
@@ -100,32 +109,30 @@ def main() -> int:
     )
     assert responses[6]["result"]["isError"] is True
     assert responses[7]["result"]["isError"] is True
-    legacy = subprocess.run(
-        [sys.executable, str(SERVER)],
-        input=json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": {},
-                    "clientInfo": {"name": "smoke", "version": "1"},
-                },
-            }
-        )
-        + "\n"
-        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        + "\n",
-        text=True,
-        capture_output=True,
-        cwd=ROOT,
-        check=True,
-        timeout=5,
-    )
-    legacy_responses = [json.loads(line) for line in legacy.stdout.splitlines()]
+
+
+def _check_legacy() -> None:
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "smoke", "version": "1"},
+            },
+        },
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
     assert len(legacy_responses[1]["result"]["tools"]) == 4
+
+
+def main() -> int:
+    _check_modern()
+    _check_legacy()
     print(
         "MCP stdio smoke passed: modern discovery, tools/list, 4 catalog calls, invalid input rejection, legacy fallback"
     )
