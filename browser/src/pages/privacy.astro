@@ -24,15 +24,15 @@ import "../styles/system.css";
       The Kitchen uses App Health for visits and counts when a cook finishes, a
       trained model generates text, or a checkpoint download starts. The events
       carry action names rather than training material or model output. App
-      Health recognizes returning browsers with a site-scoped identifier stored
-      in your browser. Clearing site data resets that identifier.
+      Health can record the referring site's hostname and campaign tags. It
+      recognizes returning browsers with a site-scoped identifier stored for up
+      to 90 days. Clearing site data resets that identifier.
     </p>
     <p>
-      Elsewhere on the site, we use App Health for visits, selected
-      interactions, browser errors and performance. PostHog measures page views
-      and usage. Microsoft Clarity can collect interaction data for heatmaps and
-      session replay on pages where it loads. The Kitchen disables PostHog and
-      Clarity.
+      Elsewhere on the site, we use App Health for visits, selected interactions
+      and browser errors. PostHog measures page views, usage and performance.
+      Microsoft Clarity can collect interaction data for heatmaps and session
+      replay on pages where it loads. The Kitchen disables PostHog and Clarity.
     </p>
     <ul>
       <li><a href="https://posthog.com/privacy">PostHog privacy policy</a></li>
