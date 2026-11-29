@@ -10,7 +10,7 @@ PR [#236](https://github.com/PostTrainLLM/posttrainllm/pull/236) shipped the
 privacy page and completion measurement for the article's Cook → Generate
 workflow. Production browser checks exercised a WASM optimizer step, generation,
 and export. The completion event records a successful cook followed by
-successful generation. The privacy page documents which measurements are
+successful generation or a checkpoint export. The privacy page documents which measurements are
 collected, and the separate playground keeps product analytics disabled.
 
 The user baseline and distribution work are tracked in
