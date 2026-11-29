@@ -1,8 +1,20 @@
 # posttrainllm — PROJECT STATUS
 
-Last updated: 2026-10-27
+Last updated: 2026-11-29
 
 Lifecycle: **learning artifact complete; public release verified; owner inference sprint active; no active model target**
+
+## Browser learning workflow
+
+PR [#236](https://github.com/PostTrainLLM/posttrainllm/pull/236) shipped the
+privacy page and completion measurement for the article's Cook → Generate
+workflow. Production browser checks exercised a WASM optimizer step, generation,
+and export. The completion event records a successful cook followed by
+successful generation. The privacy page documents which measurements are
+collected, and the separate playground keeps product analytics disabled.
+
+The user baseline and distribution work are tracked in
+[#235](https://github.com/PostTrainLLM/posttrainllm/issues/235).
 
 ## Owner-authorized specialist modes
 
@@ -424,8 +436,7 @@ Completed/parked learning tracks:
 
 Issues [#136](https://github.com/PostTrainLLM/posttrainllm/issues/136) and
 [#178](https://github.com/PostTrainLLM/posttrainllm/issues/178) are closed
-with their release receipts. There are no active implementation items or open
-pull requests; the owner's inference learning sprint is active.
+with their release receipts. The owner's inference learning sprint is active.
 
 If the project is reactivated, an open issue is the only authoritative to-do,
 a linked pull request means work is in progress, and merge plus issue closure
