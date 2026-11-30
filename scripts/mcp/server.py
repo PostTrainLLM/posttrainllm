@@ -22,16 +22,38 @@ EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
 EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
 STUDY_REGISTRY = "docs/studies/registry.json"
 LEARNING_ARTIFACT_REGISTRY = "docs/learn/artifact-journey.json"
+BENCHMARKS_URL = "https://posttrainllm.com/benchmarks"
+BENCHMARK_DATA = "browser/src/data/benchmarks"
+BENCHMARK_REPORTS = {
+    "arena": ("Cross-game Arena", f"{BENCHMARK_DATA}/game-arena-candidate-v1.json"),
+    "chess": ("Character Chess", f"{BENCHMARK_DATA}/chess-development-v1.json"),
+    "game-2048": ("Character 2048", f"{BENCHMARK_DATA}/game-2048-pilot-v1.json"),
+}
+CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json"
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
+EVIDENCE_PAGE = {
+    "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": MAX_EVIDENCE_BYTES,
+        "default": 0,
+    },
+    "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8000,
+        "default": 4000,
+    },
+}
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.3.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.4.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "and learning artifacts. Dossiers and experiment evidence use the cached "
+    "learning artifacts, and benchmark replays. Dossiers and evidence use the cached "
     "public origin/main revision."
 )
 
@@ -139,18 +161,7 @@ TOOLS = [
                     "maximum": 100,
                     "default": 0,
                 },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": MAX_EVIDENCE_BYTES,
-                    "default": 0,
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 8000,
-                    "default": 4000,
-                },
+                **EVIDENCE_PAGE,
             },
             "required": ["experiment_id"],
             "additionalProperties": False,
@@ -173,6 +184,24 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"artifact_id": {"type": "string", "maxLength": 100}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_benchmarks",
+        "description": (
+            "List the published benchmark archive or inspect one benchmark's status, "
+            "protocol, and available report sections. Set section to page through "
+            "the retained JSON evidence, including replays and negative results."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "benchmark_id": {"type": "string", "maxLength": 100},
+                "section": {"type": "string", "maxLength": 100},
+                **EVIDENCE_PAGE,
+            },
             "additionalProperties": False,
         },
     },
@@ -448,6 +477,77 @@ def _browse_learning_artifacts(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _benchmark_summary(
+    revision: str, benchmark_id: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    title, path = BENCHMARK_REPORTS[benchmark_id]
+    report = json.loads(_tracked_text(revision, path))
+    status = report.get("benchmark", report)["status"]
+    summary = {
+        "id": benchmark_id,
+        "title": title,
+        "status": status,
+        "public_url": f"{BENCHMARKS_URL}/{benchmark_id}",
+        "source": _source_link(revision, path),
+    }
+    return summary, report
+
+
+def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    benchmark_id = args.get("benchmark_id")
+    if benchmark_id is None and "section" not in args:
+        return {
+            "benchmarks": [
+                _benchmark_summary(revision, benchmark_id)[0]
+                for benchmark_id in BENCHMARK_REPORTS
+            ],
+            "revision": revision,
+        }
+    if benchmark_id not in BENCHMARK_REPORTS:
+        return _tool_error("Benchmark not found.")
+    summary, report = _benchmark_summary(revision, benchmark_id)
+    sections = list(report)
+    if benchmark_id == "chess":
+        sections.append("candidate_matrix")
+    if "section" not in args:
+        return {
+            "benchmark": {
+                **summary,
+                "protocol": report.get("reproduce", report.get("config")),
+                "qualification": report.get("benchmark", report.get("claims")),
+                "sections": sections,
+            },
+            "revision": revision,
+        }
+    section = args["section"]
+    if section not in sections:
+        return _tool_error("Benchmark section not found.")
+    source = summary["source"]
+    if section == "candidate_matrix":
+        value = json.loads(_tracked_text(revision, CHESS_CANDIDATE_MATRIX))
+        source = _source_link(revision, CHESS_CANDIDATE_MATRIX)
+    else:
+        value = report[section]
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return {
+        "benchmark_id": benchmark_id,
+        "section": section,
+        "source": source,
+        "revision": revision,
+        **_excerpt(text, args),
+    }
+
+
+def _excerpt(text: str, args: dict[str, Any]) -> dict[str, Any]:
+    offset = args.get("offset", 0)
+    end = min(len(text), offset + args.get("limit", 4000))
+    return {
+        "text": text[offset:end],
+        "next_offset": end if end < len(text) else None,
+    }
+
+
 def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
     try:
         revision = _public_revision()
@@ -472,14 +572,11 @@ def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
         if selected.startswith("https://"):
             return {"evidence": {**result, "availability": "external_link"}}
         text = _tracked_text(revision, selected.partition("#")[0])
-        offset = args.get("offset", 0)
-        end = min(len(text), offset + args.get("limit", 4000))
         return {
             "evidence": {
                 **result,
                 "availability": "excerpt",
-                "text": text[offset:end],
-                "next_offset": end if end < len(text) else None,
+                **_excerpt(text, args),
             }
         }
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
@@ -497,6 +594,7 @@ TOOL_HANDLERS = {
     "read_experiment_evidence": _read_experiment_evidence,
     "browse_studies": _browse_studies,
     "browse_learning_artifacts": _browse_learning_artifacts,
+    "browse_benchmarks": _browse_benchmarks,
 }
 
 
