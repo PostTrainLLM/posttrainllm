@@ -124,6 +124,8 @@ def _check_modern() -> None:
         "list_experiments",
         "get_experiment",
         "read_experiment_evidence",
+        "browse_studies",
+        "browse_learning_artifacts",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -174,7 +176,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 7
+    assert len(legacy_responses[1]["result"]["tools"]) == 9
 
 
 def _check_evidence_snapshot() -> None:
@@ -207,6 +209,10 @@ def _check_evidence_snapshot() -> None:
             ),
             encoding="utf-8",
         )
+        for name in ("docs/studies/registry.json", "docs/learn/artifact-journey.json"):
+            destination = root / name
+            destination.parent.mkdir()
+            destination.write_bytes((ROOT / name).read_bytes())
 
         def git(*args: str) -> str:
             return subprocess.check_output(
@@ -227,6 +233,8 @@ def _check_evidence_snapshot() -> None:
         revision = git("rev-parse", "HEAD")
         git("update-ref", "refs/remotes/origin/main", revision)
         source.write_text("Unpublished local commit", encoding="utf-8")
+        studies = docs / "studies/registry.json"
+        studies.write_text('{"studies":[]}', encoding="utf-8")
         git("commit", "-am", "Unpublished replacement")
         git("replace", revision, "HEAD")
 
@@ -270,6 +278,48 @@ def _check_evidence_snapshot() -> None:
         ]
         assert external["availability"] == "external_link" and "text" not in external
         assert all(output["isError"] for output in result[3:])
+
+        dossiers = [
+            ("browse_studies", {}),
+            ("browse_studies", {"study_id": "trainloop-ai"}),
+            ("browse_learning_artifacts", {}),
+            ("browse_learning_artifacts", {"artifact_id": "byte-tinygpt"}),
+            ("browse_learning_artifacts", {"artifact_id": "../../runs"}),
+        ]
+        responses = _run_server(
+            [
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "_meta": meta,
+                    "params": {"name": name, "arguments": args},
+                }
+                for index, (name, args) in enumerate(dossiers, start=1)
+            ],
+            server,
+        )
+        for response in responses[:4]:
+            assert (
+                f"/blob/{revision}/"
+                in response["result"]["structuredContent"]["source"]
+            )
+        listed, study, artifacts, artifact = (
+            response["result"]["structuredContent"] for response in responses[:4]
+        )
+        assert any(item["id"] == "trainloop-ai" for item in listed["studies"])
+        assert study["study"]["what_mattered"]
+        assert (
+            study["study"]["public_url"]
+            == "https://posttrainllm.com/studies/trainloop-ai"
+        )
+        assert any(item["id"] == "byte-tinygpt" for item in artifacts["artifacts"])
+        assert artifact["artifact"]["build"] and artifact["artifact"]["evaluate"]
+        assert (
+            artifact["artifact"]["public_url"]
+            == "https://posttrainllm.com/learn/artifacts/byte-tinygpt"
+        )
+        assert responses[4]["result"]["isError"] is True
 
 
 def main() -> int:

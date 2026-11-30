@@ -2,7 +2,7 @@
 """Local, read-only MCP discovery for PostTrainLLM's tracked catalogs.
 
 Run with: python3 scripts/mcp/server.py
-Uses the tracked recipe, learning-path, and public experiment catalogues.
+Uses tracked recipes, learning paths, experiment evidence, and public dossiers.
 """
 
 from __future__ import annotations
@@ -20,16 +20,19 @@ RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
 PATH_REGISTRY = ROOT / "docs/learn/path-registry.json"
 EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
 EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
+STUDY_REGISTRY = "docs/studies/registry.json"
+LEARNING_ARTIFACT_REGISTRY = "docs/learn/artifact-journey.json"
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.2.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.3.0"}
 INSTRUCTIONS = (
-    "Read tracked recipes, learning paths, experiment summaries, and evidence "
-    "from the cached public origin/main revision."
+    "Read tracked recipes, learning paths, experiment summaries, public studies, "
+    "and learning artifacts. Dossiers and experiment evidence use the cached "
+    "public origin/main revision."
 )
 
 TOOLS = [
@@ -150,6 +153,26 @@ TOOLS = [
                 },
             },
             "required": ["experiment_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_studies",
+        "description": "List published research studies, or read the findings and adoption decision for one study by ID.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"study_id": {"type": "string", "maxLength": 100}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_learning_artifacts",
+        "description": "List buildable learning artifacts, or read the build, modify, tune, evaluate, and packaging guidance for one artifact by ID.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"artifact_id": {"type": "string", "maxLength": 100}},
             "additionalProperties": False,
         },
     },
@@ -369,6 +392,62 @@ def _source_link(revision: str, entry: str) -> str:
     )
 
 
+def _browse_studies(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    studies = json.loads(_tracked_text(revision, STUDY_REGISTRY))["studies"]
+    source = _source_link(revision, STUDY_REGISTRY)
+    if "study_id" in args:
+        study = _find(studies, args["study_id"])
+        if study is None:
+            return _tool_error("Study not found.")
+        return {
+            "study": {
+                **study,
+                "public_url": f"https://posttrainllm.com/studies/{study['id']}",
+            },
+            "source": source,
+        }
+    return {
+        "studies": [
+            {field: study[field] for field in ("id", "title", "kind", "status")}
+            for study in studies
+        ],
+        "source": source,
+    }
+
+
+def _browse_learning_artifacts(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    stages = json.loads(_tracked_text(revision, LEARNING_ARTIFACT_REGISTRY))["stages"]
+    source = _source_link(revision, LEARNING_ARTIFACT_REGISTRY)
+    artifacts = [
+        {**artifact, "stage_id": stage["id"], "path_id": stage["path_id"]}
+        for stage in stages
+        for artifact in stage["artifacts"]
+    ]
+    if "artifact_id" in args:
+        artifact = _find(artifacts, args["artifact_id"])
+        if artifact is None:
+            return _tool_error("Learning artifact not found.")
+        return {
+            "artifact": {
+                **artifact,
+                "public_url": f"https://posttrainllm.com/learn/artifacts/{artifact['id']}",
+            },
+            "source": source,
+        }
+    return {
+        "artifacts": [
+            {
+                field: artifact[field]
+                for field in ("id", "title", "kind", "readiness", "stage_id")
+            }
+            for artifact in artifacts
+        ],
+        "source": source,
+    }
+
+
 def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
     try:
         revision = _public_revision()
@@ -416,6 +495,8 @@ TOOL_HANDLERS = {
     "list_experiments": _list_experiments,
     "get_experiment": _get_experiment,
     "read_experiment_evidence": _read_experiment_evidence,
+    "browse_studies": _browse_studies,
+    "browse_learning_artifacts": _browse_learning_artifacts,
 }
 
 
