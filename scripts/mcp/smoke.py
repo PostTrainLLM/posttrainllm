@@ -189,13 +189,24 @@ def _check_evidence_snapshot() -> None:
         text = "Public evidence\nPublished fixture content."
         source.write_text(text, encoding="utf-8")
         (docs / "link.md").symlink_to("public.md")
-        (docs / "attempts.json").write_text(json.dumps({"attempts": [{
-            "id": "fixture",
-            "source": "docs/public.md",
-            "evidence_sources": [
-                "docs/public.md", "https://example.com/artifact", "docs/link.md",
-            ],
-        }]}), encoding="utf-8")
+        (docs / "attempts.json").write_text(
+            json.dumps(
+                {
+                    "attempts": [
+                        {
+                            "id": "fixture",
+                            "source": "docs/public.md",
+                            "evidence_sources": [
+                                "docs/public.md",
+                                "https://example.com/artifact",
+                                "docs/link.md",
+                            ],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
 
         def git(*args: str) -> str:
             return subprocess.check_output(
@@ -203,7 +214,12 @@ def _check_evidence_snapshot() -> None:
             ).strip()
 
         git("init")
-        git("remote", "add", "origin", "https://github.com/PostTrainLLM/posttrainllm.git")
+        git(
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/PostTrainLLM/posttrainllm.git",
+        )
         git("config", "user.email", "fixture@example.com")
         git("config", "user.name", "Evidence fixture")
         git("add", ".")
@@ -217,15 +233,29 @@ def _check_evidence_snapshot() -> None:
         meta = _modern_requests()[0]["_meta"]
         requests = [
             {
-                "jsonrpc": "2.0", "id": index, "method": "tools/call", "_meta": meta,
-                "params": {"name": "read_experiment_evidence", "arguments": {
-                    "experiment_id": "fixture", **arguments,
-                }},
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "_meta": meta,
+                "params": {
+                    "name": "read_experiment_evidence",
+                    "arguments": {
+                        "experiment_id": "fixture",
+                        **arguments,
+                    },
+                },
             }
-            for index, arguments in enumerate([
-                {"limit": 6}, {"offset": 6}, {"source_index": 1},
-                {"source_index": 2}, {"source_index": 3}, {"source": "../private"},
-            ], start=1)
+            for index, arguments in enumerate(
+                [
+                    {"limit": 6},
+                    {"offset": 6},
+                    {"source_index": 1},
+                    {"source_index": 2},
+                    {"source_index": 3},
+                    {"source": "../private"},
+                ],
+                start=1,
+            )
         ]
         result = [response["result"] for response in _run_server(requests, server)]
         first, second, external = (

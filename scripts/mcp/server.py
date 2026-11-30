@@ -130,9 +130,24 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "experiment_id": {"type": "string", "maxLength": 100},
-                "source_index": {"type": "integer", "minimum": 0, "maximum": 100, "default": 0},
-                "offset": {"type": "integer", "minimum": 0, "maximum": MAX_EVIDENCE_BYTES, "default": 0},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 8000, "default": 4000},
+                "source_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 0,
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_EVIDENCE_BYTES,
+                    "default": 0,
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8000,
+                    "default": 4000,
+                },
             },
             "required": ["experiment_id"],
             "additionalProperties": False,
@@ -314,7 +329,13 @@ def _git(*args: str) -> bytes:
 
 
 def _public_revision() -> str:
-    origin = _git("remote", "get-url", "origin").decode().strip().lower().removesuffix(".git")
+    origin = (
+        _git("remote", "get-url", "origin")
+        .decode()
+        .strip()
+        .lower()
+        .removesuffix(".git")
+    )
     if origin not in {PUBLIC_REPO.lower(), "git@github.com:posttrainllm/posttrainllm"}:
         raise ValueError("Public origin is not configured")
     return _git("rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
@@ -324,7 +345,9 @@ def _tracked_text(revision: str, name: str) -> str:
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or str(path) != name:
         raise ValueError("Evidence path is not repository relative")
-    entries = _git("--literal-pathspecs", "ls-tree", "-z", revision, "--", name).split(b"\0")
+    entries = _git("--literal-pathspecs", "ls-tree", "-z", revision, "--", name).split(
+        b"\0"
+    )
     header, _, recorded_name = entries[0].partition(b"\t")
     fields = header.split()
     if len(entries) != 2 or recorded_name != name.encode() or len(fields) != 3:
@@ -339,7 +362,11 @@ def _tracked_text(revision: str, name: str) -> str:
 
 
 def _source_link(revision: str, entry: str) -> str:
-    return entry if entry.startswith("https://") else f"{PUBLIC_REPO}/blob/{revision}/{quote(entry, safe='/#')}"
+    return (
+        entry
+        if entry.startswith("https://")
+        else f"{PUBLIC_REPO}/blob/{revision}/{quote(entry, safe='/#')}"
+    )
 
 
 def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
@@ -368,10 +395,14 @@ def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
         text = _tracked_text(revision, selected.partition("#")[0])
         offset = args.get("offset", 0)
         end = min(len(text), offset + args.get("limit", 4000))
-        return {"evidence": {
-            **result, "availability": "excerpt", "text": text[offset:end],
-            "next_offset": end if end < len(text) else None,
-        }}
+        return {
+            "evidence": {
+                **result,
+                "availability": "excerpt",
+                "text": text[offset:end],
+                "next_offset": end if end < len(text) else None,
+            }
+        }
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
         return _tool_error("The public evidence snapshot or source is unavailable.")
 
