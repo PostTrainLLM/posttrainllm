@@ -8,19 +8,29 @@ Uses the tracked recipe, learning-path, and public experiment catalogues.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
 PATH_REGISTRY = ROOT / "docs/learn/path-registry.json"
 EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
 EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
+PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
+PUBLIC_REF = "refs/remotes/origin/main"
+MAX_EVIDENCE_BYTES = 1_000_000
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.1.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.2.0"}
+INSTRUCTIONS = (
+    "Read tracked recipes, learning paths, experiment summaries, and evidence "
+    "from the cached public origin/main revision."
+)
 
 TOOLS = [
     {
@@ -108,6 +118,37 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"experiment_id": {"type": "string", "maxLength": 100}},
+            "required": ["experiment_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_experiment_evidence",
+        "description": "Read a bounded excerpt of a source listed in a public experiment dossier. Source 0 is the primary source. Use next_offset to continue.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "string", "maxLength": 100},
+                "source_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 0,
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_EVIDENCE_BYTES,
+                    "default": 0,
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8000,
+                    "default": 4000,
+                },
+            },
             "required": ["experiment_id"],
             "additionalProperties": False,
         },
@@ -206,6 +247,8 @@ EXPERIMENT_DETAIL_FIELDS = (
     "methods",
     "bases",
     "data_rows",
+    "varied_from",
+    "varied",
 )
 
 
@@ -275,6 +318,95 @@ def _get_experiment(args: dict[str, Any]) -> dict[str, Any]:
     return {"experiment": record}
 
 
+def _git(*args: str) -> bytes:
+    return subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(ROOT), *args],
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+        capture_output=True,
+        check=True,
+        timeout=5,
+    ).stdout
+
+
+def _public_revision() -> str:
+    origin = (
+        _git("remote", "get-url", "origin")
+        .decode()
+        .strip()
+        .lower()
+        .removesuffix(".git")
+    )
+    if origin not in {PUBLIC_REPO.lower(), "git@github.com:posttrainllm/posttrainllm"}:
+        raise ValueError("Public origin is not configured")
+    return _git("rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
+
+
+def _tracked_text(revision: str, name: str) -> str:
+    path = PurePosixPath(name)
+    if path.is_absolute() or ".." in path.parts or str(path) != name:
+        raise ValueError("Evidence path is not repository relative")
+    entries = _git("--literal-pathspecs", "ls-tree", "-z", revision, "--", name).split(
+        b"\0"
+    )
+    header, _, recorded_name = entries[0].partition(b"\t")
+    fields = header.split()
+    if len(entries) != 2 or recorded_name != name.encode() or len(fields) != 3:
+        raise ValueError("Published source does not resolve to a file")
+    mode, kind, object_id = fields
+    if mode not in {b"100644", b"100755"} or kind != b"blob":
+        raise ValueError("Published source is not a regular file")
+    blob = object_id.decode("ascii")
+    if int(_git("cat-file", "-s", blob)) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Published source exceeds the evidence size limit")
+    return _git("cat-file", "blob", blob).decode("utf-8")
+
+
+def _source_link(revision: str, entry: str) -> str:
+    return (
+        entry
+        if entry.startswith("https://")
+        else f"{PUBLIC_REPO}/blob/{revision}/{quote(entry, safe='/#')}"
+    )
+
+
+def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        revision = _public_revision()
+        archive = json.loads(_tracked_text(revision, "docs/attempts.json"))
+        attempt = _find(archive["attempts"], args["experiment_id"])
+        if attempt is None:
+            return _tool_error("Experiment not found in the public snapshot.")
+        entries = list(dict.fromkeys([attempt["source"], *attempt["evidence_sources"]]))
+        index = args.get("source_index", 0)
+        if index >= len(entries):
+            return _tool_error("Source index not found for that experiment.")
+        selected = entries[index]
+        sources = [_source_link(revision, entry) for entry in entries]
+        result = {
+            "experiment_id": attempt["id"],
+            "public_url": f"{EXPERIMENTS_URL}/{attempt['id']}",
+            "revision": revision,
+            "sources": sources,
+            "source_index": index,
+            "source_url": sources[index],
+        }
+        if selected.startswith("https://"):
+            return {"evidence": {**result, "availability": "external_link"}}
+        text = _tracked_text(revision, selected.partition("#")[0])
+        offset = args.get("offset", 0)
+        end = min(len(text), offset + args.get("limit", 4000))
+        return {
+            "evidence": {
+                **result,
+                "availability": "excerpt",
+                "text": text[offset:end],
+                "next_offset": end if end < len(text) else None,
+            }
+        }
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+        return _tool_error("The public evidence snapshot or source is unavailable.")
+
+
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
@@ -283,6 +415,7 @@ TOOL_HANDLERS = {
     "get_learning_path": _get_learning_path,
     "list_experiments": _list_experiments,
     "get_experiment": _get_experiment,
+    "read_experiment_evidence": _read_experiment_evidence,
 }
 
 
@@ -338,7 +471,7 @@ def _initialize(request_id: Any, params: Any) -> dict[str, Any]:
         "protocolVersion": LEGACY_PROTOCOL_VERSION,
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": SERVER_INFO,
-        "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
+        "instructions": INSTRUCTIONS,
     }
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -364,7 +497,7 @@ def _discover(request_id: Any) -> dict[str, Any]:
     result = {
         "protocolVersions": [PROTOCOL_VERSION],
         "capabilities": {"tools": {}},
-        "instructions": "Read-only discovery of tracked recipe and learning-path catalogs. No training, filesystem search, or artifact access.",
+        "instructions": INSTRUCTIONS,
     }
     return {
         "jsonrpc": "2.0",
