@@ -30,6 +30,8 @@ BENCHMARK_REPORTS = {
     "game-2048": ("Character 2048", f"{BENCHMARK_DATA}/game-2048-pilot-v1.json"),
 }
 CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json"
+GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
+GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
@@ -50,10 +52,10 @@ EVIDENCE_PAGE = {
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.4.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.5.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "learning artifacts, and benchmark replays. Dossiers and evidence use the cached "
+    "learning artifacts, benchmark replays, and gallery rankings. Dossiers and evidence use the cached "
     "public origin/main revision."
 )
 
@@ -202,6 +204,20 @@ TOOLS = [
                 "section": {"type": "string", "maxLength": 100},
                 **EVIDENCE_PAGE,
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_gallery_leaderboard",
+        "description": (
+            "List the benchmarks in the published browser-trained model leaderboard export. "
+            "Set benchmark_id to read its ranked models, exact scores, and training metadata. "
+            "Returns the export timestamp and pinned source."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"benchmark_id": {"type": "string", "maxLength": 100}},
             "additionalProperties": False,
         },
     },
@@ -539,6 +555,33 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    report = json.loads(_tracked_text(revision, GALLERY_LEADERBOARD))
+    benchmarks = report["benchmarks"]
+    result = {
+        "generated_at": report["generated_at"],
+        "public_url": GALLERY_LEADERBOARD_URL,
+        "source": _source_link(revision, GALLERY_LEADERBOARD),
+    }
+    benchmark_id = args.get("benchmark_id")
+    if benchmark_id is None:
+        return {**result, "benchmarks": benchmarks}
+    benchmark = _find(benchmarks, benchmark_id)
+    if benchmark is None:
+        return _tool_error("Gallery benchmark not found.")
+    rows = [
+        {**entry, **entry["scores"][benchmark_id]}
+        for entry in report["entries"]
+        if benchmark_id in entry["scores"]
+    ]
+    return {
+        **result,
+        "benchmark": benchmark,
+        "entries": sorted(rows, key=lambda row: row["rank"]),
+    }
+
+
 def _excerpt(text: str, args: dict[str, Any]) -> dict[str, Any]:
     offset = args.get("offset", 0)
     end = min(len(text), offset + args.get("limit", 4000))
@@ -595,6 +638,7 @@ TOOL_HANDLERS = {
     "browse_studies": _browse_studies,
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
+    "browse_gallery_leaderboard": _browse_gallery_leaderboard,
 }
 
 

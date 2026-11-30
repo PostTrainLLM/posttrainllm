@@ -19,7 +19,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. Its ten tools cover:
+The server uses MCP's stdio JSON-RPC transport. Its eleven tools cover:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -27,6 +27,7 @@ The server uses MCP's stdio JSON-RPC transport. Its ten tools cover:
 - `read_experiment_evidence`
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
+- `browse_gallery_leaderboard`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -47,6 +48,11 @@ status. Pass a benchmark ID to see the protocol, qualification and section names
 Pass a section to read bounded JSON text from the retained report, including
 game replays or Chess's candidate model matrix. Follow `next_offset` to read
 another page, and use the pinned `source` link to verify the exact evidence.
+
+`browse_gallery_leaderboard` lists benchmark definitions from the downloadable
+gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
+parameter counts, and training metadata. The response includes the export
+timestamp and a source pinned to the cached public revision.
 
 Run `python3 scripts/mcp/smoke.py` to check both protocol versions and verify
 that evidence comes from the public revision.

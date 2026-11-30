@@ -127,6 +127,7 @@ def _check_modern() -> None:
         "browse_studies",
         "browse_learning_artifacts",
         "browse_benchmarks",
+        "browse_gallery_leaderboard",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -177,13 +178,17 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 10
+    assert len(legacy_responses[1]["result"]["tools"]) == 11
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
-    for name in ("docs/studies/registry.json", "docs/learn/artifact-journey.json"):
+    for name in (
+        "docs/studies/registry.json",
+        "docs/learn/artifact-journey.json",
+        "browser/public/data/leaderboard.json",
+    ):
         destination = root / name
-        destination.parent.mkdir()
+        destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((ROOT / name).read_bytes())
     benchmark_data = Path("browser/src/data/benchmarks")
     (root / benchmark_data).mkdir(parents=True)
@@ -290,6 +295,7 @@ def _check_evidence_snapshot() -> None:
 
         _check_dossiers(server, revision, meta)
         _check_benchmarks(server, revision, meta)
+        _check_gallery_leaderboard(server, revision, meta)
 
 
 def _call_snapshot_tools(
@@ -375,6 +381,33 @@ def _check_benchmarks(server: Path, revision: str, meta: object) -> None:
     assert f"/blob/{revision}/" in matrix["source"]
     assert matrix["source"].endswith("/chess-candidate-model-matrix-v1.json")
     assert all(result["isError"] for result in results[5:])
+
+
+def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> None:
+    results = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [
+                ("browse_gallery_leaderboard", {}),
+                ("browse_gallery_leaderboard", {"benchmark_id": "tinystories-ppl"}),
+                ("browse_gallery_leaderboard", {"benchmark_id": "sort-6"}),
+                ("browse_gallery_leaderboard", {"benchmark_id": "../unpublished"}),
+            ],
+        )
+    ]
+    catalog, perplexity, accuracy = (
+        result["structuredContent"] for result in results[:3]
+    )
+    assert len(catalog["benchmarks"]) == 4
+    assert catalog["generated_at"]
+    assert f"/blob/{revision}/browser/public/data/leaderboard.json" in catalog["source"]
+    assert perplexity["benchmark"]["lowerIsBetter"] is True
+    assert accuracy["benchmark"]["lowerIsBetter"] is False
+    assert [entry["rank"] for entry in perplexity["entries"]] == list(range(1, 7))
+    assert any(entry["score"] == 0 for entry in accuracy["entries"])
+    assert results[3]["isError"] is True
 
 
 def main() -> int:
