@@ -126,6 +126,7 @@ def _check_modern() -> None:
         "read_experiment_evidence",
         "browse_studies",
         "browse_learning_artifacts",
+        "browse_benchmarks",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -176,7 +177,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 9
+    assert len(legacy_responses[1]["result"]["tools"]) == 10
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
@@ -184,6 +185,10 @@ def _seed_dossier_catalogs(root: Path) -> None:
         destination = root / name
         destination.parent.mkdir()
         destination.write_bytes((ROOT / name).read_bytes())
+    benchmark_data = Path("browser/src/data/benchmarks")
+    (root / benchmark_data).mkdir(parents=True)
+    for path in (ROOT / benchmark_data).glob("*.json"):
+        (root / benchmark_data / path.name).write_bytes(path.read_bytes())
 
 
 def _check_evidence_snapshot() -> None:
@@ -284,6 +289,7 @@ def _check_evidence_snapshot() -> None:
         assert all(output["isError"] for output in result[3:])
 
         _check_dossiers(server, revision, meta)
+        _check_benchmarks(server, revision, meta)
 
 
 def _check_dossiers(server: Path, revision: str, meta: object) -> None:
@@ -324,6 +330,50 @@ def _check_dossiers(server: Path, revision: str, meta: object) -> None:
         == "https://posttrainllm.com/learn/artifacts/byte-tinygpt"
     )
     assert responses[4]["result"]["isError"] is True
+
+
+def _check_benchmarks(server: Path, revision: str, meta: object) -> None:
+    arena = {"benchmark_id": "arena", "section": "config"}
+    requests = [
+        {},
+        {"benchmark_id": "game-2048"},
+        {**arena, "limit": 40},
+        {**arena, "offset": 40},
+        {"benchmark_id": "chess", "section": "candidate_matrix"},
+        {"benchmark_id": "arena", "section": "candidate_matrix"},
+        {"benchmark_id": "../../../private"},
+    ]
+    results = [
+        response["result"]
+        for response in _run_server(
+            [
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "_meta": meta,
+                    "params": {"name": "browse_benchmarks", "arguments": args},
+                }
+                for index, args in enumerate(requests, start=1)
+            ],
+            server,
+        )
+    ]
+    catalog, game, first, rest, matrix = (
+        result["structuredContent"] for result in results[:5]
+    )
+    assert {entry["id"] for entry in catalog["benchmarks"]} == {
+        "arena",
+        "chess",
+        "game-2048",
+    }
+    assert game["benchmark"]["status"] == "rejected-current-character-form"
+    assert game["benchmark"]["protocol"]["command_template"]
+    assert first["next_offset"] == 40 and rest["next_offset"] is None
+    assert json.loads(first["text"] + rest["text"])["qualification"]
+    assert f"/blob/{revision}/" in matrix["source"]
+    assert matrix["source"].endswith("/chess-candidate-model-matrix-v1.json")
+    assert all(result["isError"] for result in results[5:])
 
 
 def main() -> int:
