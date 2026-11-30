@@ -4,6 +4,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,10 +90,12 @@ def _modern_requests() -> list[dict[str, object]]:
     return requests
 
 
-def _run_server(requests: list[dict[str, object]]) -> list[dict[str, object]]:
+def _run_server(
+    requests: list[dict[str, object]], server: Path = SERVER
+) -> list[dict[str, object]]:
     payload = "".join(json.dumps(request) + "\n" for request in requests)
     proc = subprocess.run(
-        [sys.executable, str(SERVER)],
+        [sys.executable, str(server)],
         input=payload,
         text=True,
         capture_output=True,
@@ -120,6 +123,7 @@ def _check_modern() -> None:
         "get_learning_path",
         "list_experiments",
         "get_experiment",
+        "read_experiment_evidence",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -170,14 +174,80 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 6
+    assert len(legacy_responses[1]["result"]["tools"]) == 7
+
+
+def _check_evidence_snapshot() -> None:
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-evidence-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        docs = root / "docs"
+        docs.mkdir()
+        source = docs / "public.md"
+        text = "Public evidence\nPublished fixture content."
+        source.write_text(text, encoding="utf-8")
+        (docs / "link.md").symlink_to("public.md")
+        (docs / "attempts.json").write_text(json.dumps({"attempts": [{
+            "id": "fixture",
+            "source": "docs/public.md",
+            "evidence_sources": [
+                "docs/public.md", "https://example.com/artifact", "docs/link.md",
+            ],
+        }]}), encoding="utf-8")
+
+        def git(*args: str) -> str:
+            return subprocess.check_output(
+                ["git", "-C", str(root), *args], stderr=subprocess.DEVNULL, text=True
+            ).strip()
+
+        git("init")
+        git("remote", "add", "origin", "https://github.com/PostTrainLLM/posttrainllm.git")
+        git("config", "user.email", "fixture@example.com")
+        git("config", "user.name", "Evidence fixture")
+        git("add", ".")
+        git("commit", "-m", "Public snapshot")
+        revision = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", revision)
+        source.write_text("Unpublished local commit", encoding="utf-8")
+        git("commit", "-am", "Unpublished replacement")
+        git("replace", revision, "HEAD")
+
+        meta = _modern_requests()[0]["_meta"]
+        requests = [
+            {
+                "jsonrpc": "2.0", "id": index, "method": "tools/call", "_meta": meta,
+                "params": {"name": "read_experiment_evidence", "arguments": {
+                    "experiment_id": "fixture", **arguments,
+                }},
+            }
+            for index, arguments in enumerate([
+                {"limit": 6}, {"offset": 6}, {"source_index": 1},
+                {"source_index": 2}, {"source_index": 3}, {"source": "../private"},
+            ], start=1)
+        ]
+        result = [response["result"] for response in _run_server(requests, server)]
+        first, second, external = (
+            output["structuredContent"]["evidence"] for output in result[:3]
+        )
+        assert first["revision"] == revision and first["next_offset"] == 6
+        assert first["text"] + second["text"] == text and second["next_offset"] is None
+        assert first["sources"] == [
+            f"https://github.com/PostTrainLLM/posttrainllm/blob/{revision}/docs/public.md",
+            "https://example.com/artifact",
+            f"https://github.com/PostTrainLLM/posttrainllm/blob/{revision}/docs/link.md",
+        ]
+        assert external["availability"] == "external_link" and "text" not in external
+        assert all(output["isError"] for output in result[3:])
 
 
 def main() -> int:
     _check_modern()
     _check_legacy()
+    _check_evidence_snapshot()
     print(
-        "MCP stdio smoke passed: modern discovery, tools/list, recipe, path and experiment calls, invalid input rejection, legacy fallback"
+        "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"
     )
     return 0
 

@@ -19,13 +19,21 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. The six discovery tools cover:
+The server uses MCP's stdio JSON-RPC transport. The seven tools cover:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
 - `list_experiments` and `get_experiment`
+- `read_experiment_evidence`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
-evidence, confidence, and lessons. To check the local protocol without a model or network, run
-`python3 scripts/mcp/smoke.py`.
+evidence, confidence, lessons, and experiment lineage where available.
+
+`read_experiment_evidence` lists the dossier's source links and returns an
+excerpt of the selected source. Source 0 is the primary source. The response
+pins repository links to the cached public `origin/main` revision and includes
+`next_offset` for pagination. External sources are returned as links.
+
+Run `python3 scripts/mcp/smoke.py` to check both protocol versions and verify
+that evidence comes from the public revision.
