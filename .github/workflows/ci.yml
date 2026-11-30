@@ -54,6 +54,9 @@ jobs:
           cache: "pnpm"
           cache-dependency-path: pnpm-lock.yaml
 
+      - name: Verify local MCP discovery and experiment archive
+        run: python3 scripts/mcp/smoke.py
+
       - name: Test manual deploy CI lookup
         run: node --test scripts/release/manual-deploy.test.mjs
 

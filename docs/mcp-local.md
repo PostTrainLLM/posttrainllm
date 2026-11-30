@@ -3,9 +3,8 @@
 PostTrainLLM exposes a small read-only Model Context Protocol server for agent
 clients. It uses the [2026-07-28 stateless protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 with fallback support for the [2025-11-25 initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
-It reads only the tracked `docs/recipes/registry.json` and
-`docs/learn/path-registry.json` catalogs. It does not search the filesystem or
-read runs, datasets, model artifacts, environment files, or credentials.
+It reads the tracked recipe registry, learning-path registry, and public
+experiment archive in `docs/attempts.json`.
 
 Start it from a local client using the repository's Python 3 interpreter:
 
@@ -20,12 +19,13 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. It offers four discovery tools:
+The server uses MCP's stdio JSON-RPC transport. The six discovery tools cover:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
+- `list_experiments` and `get_experiment`
 
-These catalogs describe retained learning material, not authorization to run an
-experiment. Training, artifact access, arbitrary file paths, and shell execution
-are not exposed. To check the local protocol without a model or network, run
+Experiment search supports keyword, family, status, and pagination. Each
+record links to its public dossier. Detail results include the recorded outcome,
+evidence, confidence, and lessons. To check the local protocol without a model or network, run
 `python3 scripts/mcp/smoke.py`.
