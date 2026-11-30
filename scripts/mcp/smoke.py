@@ -292,15 +292,10 @@ def _check_evidence_snapshot() -> None:
         _check_benchmarks(server, revision, meta)
 
 
-def _check_dossiers(server: Path, revision: str, meta: object) -> None:
-    dossiers = [
-        ("browse_studies", {}),
-        ("browse_studies", {"study_id": "trainloop-ai"}),
-        ("browse_learning_artifacts", {}),
-        ("browse_learning_artifacts", {"artifact_id": "byte-tinygpt"}),
-        ("browse_learning_artifacts", {"artifact_id": "../../runs"}),
-    ]
-    responses = _run_server(
+def _call_snapshot_tools(
+    server: Path, meta: object, calls: list[tuple[str, dict]]
+) -> list[dict]:
+    return _run_server(
         [
             {
                 "jsonrpc": "2.0",
@@ -309,9 +304,23 @@ def _check_dossiers(server: Path, revision: str, meta: object) -> None:
                 "_meta": meta,
                 "params": {"name": name, "arguments": args},
             }
-            for index, (name, args) in enumerate(dossiers, start=1)
+            for index, (name, args) in enumerate(calls, start=1)
         ],
         server,
+    )
+
+
+def _check_dossiers(server: Path, revision: str, meta: object) -> None:
+    responses = _call_snapshot_tools(
+        server,
+        meta,
+        [
+            ("browse_studies", {}),
+            ("browse_studies", {"study_id": "trainloop-ai"}),
+            ("browse_learning_artifacts", {}),
+            ("browse_learning_artifacts", {"artifact_id": "byte-tinygpt"}),
+            ("browse_learning_artifacts", {"artifact_id": "../../runs"}),
+        ],
     )
     for response in responses[:4]:
         assert f"/blob/{revision}/" in response["result"]["structuredContent"]["source"]
@@ -345,18 +354,10 @@ def _check_benchmarks(server: Path, revision: str, meta: object) -> None:
     ]
     results = [
         response["result"]
-        for response in _run_server(
-            [
-                {
-                    "jsonrpc": "2.0",
-                    "id": index,
-                    "method": "tools/call",
-                    "_meta": meta,
-                    "params": {"name": "browse_benchmarks", "arguments": args},
-                }
-                for index, args in enumerate(requests, start=1)
-            ],
+        for response in _call_snapshot_tools(
             server,
+            meta,
+            [("browse_benchmarks", args) for args in requests],
         )
     ]
     catalog, game, first, rest, matrix = (

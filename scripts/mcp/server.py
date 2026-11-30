@@ -33,6 +33,20 @@ CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
+EVIDENCE_PAGE = {
+    "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": MAX_EVIDENCE_BYTES,
+        "default": 0,
+    },
+    "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8000,
+        "default": 4000,
+    },
+}
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
@@ -147,18 +161,7 @@ TOOLS = [
                     "maximum": 100,
                     "default": 0,
                 },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": MAX_EVIDENCE_BYTES,
-                    "default": 0,
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 8000,
-                    "default": 4000,
-                },
+                **EVIDENCE_PAGE,
             },
             "required": ["experiment_id"],
             "additionalProperties": False,
@@ -197,18 +200,7 @@ TOOLS = [
             "properties": {
                 "benchmark_id": {"type": "string", "maxLength": 100},
                 "section": {"type": "string", "maxLength": 100},
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": MAX_EVIDENCE_BYTES,
-                    "default": 0,
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 8000,
-                    "default": 4000,
-                },
+                **EVIDENCE_PAGE,
             },
             "additionalProperties": False,
         },
