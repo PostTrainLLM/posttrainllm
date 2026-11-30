@@ -65,6 +65,27 @@ def _modern_requests() -> list[dict[str, object]]:
             "_meta": meta,
         },
     ]
+    archive_calls = [
+        ("list_experiments", {"limit": 1}),
+        ("list_experiments", {"limit": 1, "offset": 1}),
+        (
+            "list_experiments",
+            {"query": "Needle2", "family": "tool-calling", "status": "failed"},
+        ),
+        ("get_experiment", {"experiment_id": "needle2-base-public-gate"}),
+        ("get_experiment", {"experiment_id": "../../runs"}),
+        ("list_experiments", {"limit": True}),
+    ]
+    for request_id, (name, arguments) in enumerate(archive_calls, start=9):
+        requests.append(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+                "_meta": meta,
+            }
+        )
     return requests
 
 
@@ -85,7 +106,7 @@ def _run_server(requests: list[dict[str, object]]) -> list[dict[str, object]]:
 
 def _check_modern() -> None:
     responses = _run_server(_modern_requests())
-    assert [r["id"] for r in responses] == [1, 2, 3, 4, 5, 6, 7, 8], responses
+    assert [r["id"] for r in responses] == list(range(1, 15)), responses
     assert responses[0]["result"]["protocolVersions"] == ["2026-07-28"]
     assert (
         responses[0]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
@@ -97,6 +118,8 @@ def _check_modern() -> None:
         "get_recipe",
         "list_learning_paths",
         "get_learning_path",
+        "list_experiments",
+        "get_experiment",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -109,6 +132,26 @@ def _check_modern() -> None:
     )
     assert responses[6]["result"]["isError"] is True
     assert responses[7]["result"]["isError"] is True
+    first_page, second_page, filtered, detail = (
+        item["result"]["structuredContent"] for item in responses[8:12]
+    )
+    assert len(first_page["experiments"]) == len(second_page["experiments"]) == 1
+    assert first_page["total"] == second_page["total"] >= 2
+    assert first_page["next_offset"] == 1
+    assert first_page["experiments"][0]["id"] != second_page["experiments"][0]["id"]
+    assert all(item["status"] == "failed" for item in filtered["experiments"])
+    assert any(
+        item["id"] == "needle2-base-public-gate" for item in filtered["experiments"]
+    )
+    experiment = detail["experiment"]
+    assert (
+        experiment["public_url"]
+        == "https://posttrainllm.com/experiments/needle2-base-public-gate"
+    )
+    assert experiment["evidence"] and experiment["lesson"]
+    assert "source" not in experiment and "evidence_sources" not in experiment
+    assert responses[12]["result"]["isError"] is True
+    assert responses[13]["result"]["isError"] is True
 
 
 def _check_legacy() -> None:
@@ -127,14 +170,14 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 4
+    assert len(legacy_responses[1]["result"]["tools"]) == 6
 
 
 def main() -> int:
     _check_modern()
     _check_legacy()
     print(
-        "MCP stdio smoke passed: modern discovery, tools/list, 4 catalog calls, invalid input rejection, legacy fallback"
+        "MCP stdio smoke passed: modern discovery, tools/list, recipe, path and experiment calls, invalid input rejection, legacy fallback"
     )
     return 0
 

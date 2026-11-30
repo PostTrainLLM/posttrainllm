@@ -2,8 +2,7 @@
 """Local, read-only MCP discovery for PostTrainLLM's tracked catalogs.
 
 Run with: python3 scripts/mcp/server.py
-Only the recipe and learning-path registries are read; no runs, datasets,
-artifacts, environment files, or credentials are accessed.
+Uses the tracked recipe, learning-path, and public experiment catalogues.
 """
 
 from __future__ import annotations
@@ -16,10 +15,12 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
 PATH_REGISTRY = ROOT / "docs/learn/path-registry.json"
+EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
+EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.0.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.1.0"}
 
 TOOLS = [
     {
@@ -71,6 +72,43 @@ TOOLS = [
                 }
             },
             "required": ["path_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_experiments",
+        "description": "Browse the public experiment archive by keyword, family, or outcome.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 160},
+                "family": {"type": "string", "maxLength": 60},
+                "status": {"type": "string", "maxLength": 60},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 20,
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "default": 0,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_experiment",
+        "description": "Read the published evidence summary and lessons for one experiment.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"experiment_id": {"type": "string", "maxLength": 100}},
+            "required": ["experiment_id"],
             "additionalProperties": False,
         },
     },
@@ -157,25 +195,117 @@ def _get_learning_path(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-TOOL_ARGUMENTS = {
-    "list_recipes": set(),
-    "get_recipe": {"recipe_id"},
-    "list_learning_paths": set(),
-    "get_learning_path": {"path_id"},
-}
+EXPERIMENT_INDEX_FIELDS = ("id", "name", "family", "status", "kind")
+EXPERIMENT_DETAIL_FIELDS = (
+    "evidence",
+    "failure_reason",
+    "failure_reason_confidence",
+    "lesson",
+    "next_action",
+    "objective",
+    "methods",
+    "bases",
+    "data_rows",
+)
+
+
+def _experiment_summary(attempt: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **{field: attempt[field] for field in EXPERIMENT_INDEX_FIELDS},
+        "public_url": f"{EXPERIMENTS_URL}/{attempt['id']}",
+    }
+
+
+def _list_experiments(args: dict[str, Any]) -> dict[str, Any]:
+    query = args.get("query", "").strip().casefold()
+    family = args.get("family", "").strip().casefold()
+    status = args.get("status", "").strip().casefold()
+    limit = args.get("limit", 20)
+    offset = args.get("offset", 0)
+    attempts = _registry(EXPERIMENT_ARCHIVE)["attempts"]
+    matching = []
+    for attempt in attempts:
+        if family and attempt["family"].casefold() != family:
+            continue
+        if status and attempt["status"].casefold() != status:
+            continue
+        if query:
+            searchable = " ".join(
+                attempt.get(field, "")
+                for field in (
+                    "id",
+                    "name",
+                    "family",
+                    "evidence",
+                    "lesson",
+                    "next_action",
+                    "objective",
+                )
+            )
+            searchable += " " + " ".join(attempt.get("methods", []))
+            if query not in searchable.casefold():
+                continue
+        matching.append(attempt)
+    return {
+        "experiments": [
+            _experiment_summary(attempt)
+            for attempt in matching[offset : offset + limit]
+        ],
+        "families": sorted({attempt["family"] for attempt in attempts}),
+        "statuses": sorted({attempt["status"] for attempt in attempts}),
+        "total": len(matching),
+        "next_offset": offset + limit if offset + limit < len(matching) else None,
+    }
+
+
+def _get_experiment(args: dict[str, Any]) -> dict[str, Any]:
+    attempt = _find(
+        _registry(EXPERIMENT_ARCHIVE)["attempts"], args.get("experiment_id")
+    )
+    if attempt is None:
+        return _tool_error("Experiment not found.")
+    record = _experiment_summary(attempt)
+    record.update(
+        {
+            field: attempt[field]
+            for field in EXPERIMENT_DETAIL_FIELDS
+            if field in attempt
+        }
+    )
+    return {"experiment": record}
+
+
+TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
     "get_recipe": _get_recipe,
     "list_learning_paths": _list_learning_paths,
     "get_learning_path": _get_learning_path,
+    "list_experiments": _list_experiments,
+    "get_experiment": _get_experiment,
 }
 
 
 def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
-    if not isinstance(name, str) or name not in TOOL_ARGUMENTS:
+    if not isinstance(name, str) or name not in TOOL_SCHEMAS:
         return _tool_error("Unknown tool.")
-    if not isinstance(arguments, dict) or set(arguments) != TOOL_ARGUMENTS[name]:
+    schema = TOOL_SCHEMAS[name]
+    if not isinstance(arguments, dict) or not (
+        set(schema.get("required", ()))
+        <= arguments.keys()
+        <= schema["properties"].keys()
+    ):
         return _tool_error("Invalid tool arguments.")
+    for field, value in arguments.items():
+        rule = schema["properties"][field]
+        if rule["type"] == "string" and (
+            not isinstance(value, str) or len(value) > rule.get("maxLength", 100)
+        ):
+            return _tool_error(f"Invalid value for {field}.")
+        if rule["type"] == "integer" and (
+            type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
+        ):
+            return _tool_error(f"Invalid value for {field}.")
     result = TOOL_HANDLERS[name](arguments)
     return result if result.get("isError") else _tool_success(result)
 
