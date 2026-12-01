@@ -769,18 +769,49 @@ def _check_factory_runs() -> None:
         server.write_bytes(SERVER.read_bytes())
         _seed_factory_run_fixtures(root)
         requests = _factory_run_requests(meta)
-        disabled = _run_server(
-            [_modern_requests()[1], requests[0], requests[8]], server
-        )
+        list_request = {**_modern_requests()[1], "id": 100}
+        factory_tools = {"list_factory_runs", "get_factory_run"}
+        disabled = _run_server([list_request, requests[0], requests[8]], server)
         disabled_tools = {tool["name"] for tool in disabled[0]["result"]["tools"]}
-        assert disabled_tools.isdisjoint({"list_factory_runs", "get_factory_run"})
+        assert disabled_tools.isdisjoint(factory_tools)
         for response in disabled[1:]:
             assert response["result"]["isError"] is True
             assert response["result"]["content"] == [
                 {"type": "text", "text": "Unknown tool."}
             ]
-        responses = _run_server(requests, server, FACTORY_OPT_IN)
-        _assert_factory_run_responses(responses)
+        enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
+        enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
+        assert enabled_tools == disabled_tools | factory_tools
+        assert len(enabled_tools) == 13
+        _assert_factory_run_responses(enabled[1:])
+
+        legacy_requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-11-25"},
+            },
+            {"jsonrpc": "2.0", "id": 101, "method": "tools/list"},
+            {
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": requests[8]["params"],
+            },
+        ]
+        legacy_disabled = _run_server(legacy_requests, server)
+        assert len(legacy_disabled[1]["result"]["tools"]) == 11
+        assert legacy_disabled[2]["result"]["isError"] is True
+        legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
+        assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
+        assert {
+            tool["name"] for tool in legacy_enabled[1]["result"]["tools"]
+        } == enabled_tools
+        assert (
+            legacy_enabled[2]["result"]["structuredContent"]["run"]["run_id"]
+            == "fixture-active"
+        )
     _check_run_limit(meta)
     _check_missing_run_directory(meta)
     _check_unusable_run_directories(meta)
