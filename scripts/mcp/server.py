@@ -37,6 +37,9 @@ BENCHMARK_REPORTS = {
 CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json"
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
+REPORT_CARD_DIRECTORY = "browser/public/report-cards"
+REPORT_CARD_URL = "https://posttrainllm.com/report-cards"
+REPORT_CARD_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
@@ -67,10 +70,11 @@ LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
 local_factory_status = False
 FACTORY_TOOLS = frozenset({"list_factory_runs", "get_factory_run"})
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.5.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.6.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "learning artifacts, benchmark replays, and gallery rankings. Summarize training logs only from "
+    "learning artifacts, benchmark replays, gallery rankings, and published fine-tune report cards. "
+    "Summarize training logs only from "
     "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
 )
 
@@ -233,6 +237,24 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"benchmark_id": {"type": "string", "maxLength": 100}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_report_cards",
+        "description": (
+            "List published fine-tune report cards or retrieve a complete card by its public slug. "
+            "Preserves measured, historical, and missing evidence, the published decision and caveats, "
+            "the canonical page URL, and the exact committed JSON source."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "maxLength": 100},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 500, "default": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
+            },
             "additionalProperties": False,
         },
     },
@@ -647,6 +669,55 @@ def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
         **result,
         "benchmark": benchmark,
         "entries": sorted(rows, key=lambda row: row["rank"]),
+    }
+
+
+def _browse_report_cards(args: dict[str, Any]) -> dict[str, Any]:
+    slug = args.get("slug")
+    if slug is not None and not REPORT_CARD_SLUG.fullmatch(slug):
+        return _tool_error("Invalid report card slug.")
+    revision = _public_revision()
+    entries = set(
+        _git("ls-tree", "-z", "--name-only", f"{revision}:{REPORT_CARD_DIRECTORY}")
+        .decode("utf-8")
+        .split("\0")
+    )
+    slugs = sorted(
+        name[:-5]
+        for name in entries
+        if name.endswith(".json")
+        and REPORT_CARD_SLUG.fullmatch(name[:-5])
+        and f"{name[:-5]}.html" in entries
+    )
+    if slug is not None and slug not in slugs:
+        return _tool_error("Published report card not found.")
+    offset = args.get("offset", 0)
+    end = offset + args.get("limit", 10)
+    selected = [slug] if slug is not None else slugs[offset:end]
+    cards = []
+    for published_slug in selected:
+        path = f"{REPORT_CARD_DIRECTORY}/{published_slug}.json"
+        report = json.loads(_tracked_text(revision, path))
+        if report["schema_version"] != 1:
+            return _tool_error("Published report card schema is unavailable.")
+        decision = report["decision"]
+        card = {
+            "slug": published_slug,
+            "report_card_id": report["report_card_id"],
+            "title": report["title"],
+            "outcome_label": decision["outcome_label"],
+            "verified": decision["verified"],
+            "public_url": f"{REPORT_CARD_URL}/{published_slug}",
+            "source": _source_link(revision, path),
+        }
+        if slug is not None:
+            return {"revision": revision, "card": {**card, "report": report}}
+        cards.append(card)
+    return {
+        "revision": revision,
+        "cards": cards,
+        "total": len(slugs),
+        "next_offset": end if end < len(slugs) else None,
     }
 
 
@@ -1065,6 +1136,7 @@ TOOL_HANDLERS = {
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
+    "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
