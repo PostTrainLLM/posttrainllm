@@ -41,6 +41,7 @@ MAX_EVIDENCE_BYTES = 1_000_000
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_STATUS_BYTES = 16_384
+MAX_FACTORY_JSON_DEPTH = 64
 FACTORY_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 EVIDENCE_PAGE = {
     "offset": {
@@ -625,6 +626,29 @@ def _field(value: dict[str, Any], snake: str, camel: str | None = None) -> Any:
     return value.get(snake, value.get(camel or snake))
 
 
+def _has_excessive_json_depth(raw: bytes) -> bool:
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == ord("\\"):
+                escaped = True
+            elif byte == ord('"'):
+                in_string = False
+        elif byte == ord('"'):
+            in_string = True
+        elif byte in (ord("{"), ord("[")):
+            depth += 1
+            if depth > MAX_FACTORY_JSON_DEPTH:
+                return True
+        elif byte in (ord("}"), ord("]")):
+            depth -= 1
+    return False
+
+
 def _factory_status(run_dir: Path) -> dict[str, Any]:
     """Read and project only bounded lifecycle metadata; do not touch other run files."""
     root = ROOT / "runs"
@@ -661,6 +685,8 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
                     remaining -= len(chunk)
                 raw = b"".join(chunks)
                 if len(raw) > MAX_FACTORY_STATUS_BYTES:
+                    raise ValueError("Run status is unavailable")
+                if _has_excessive_json_depth(raw):
                     raise ValueError("Run status is unavailable")
                 try:
                     source = json.loads(raw)
