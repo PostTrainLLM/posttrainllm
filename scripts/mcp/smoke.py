@@ -972,6 +972,28 @@ def _check_factory_runs() -> None:
     _check_invalid_status_files(meta)
 
 
+def _seed_factory_scorecard_receipts(
+    root: Path, run_id: str, suite: str, score: float
+) -> Path:
+    run = root / "runs" / run_id
+    run.mkdir(parents=True)
+    baseline = {"score": 0.25, "suite": "suite-a", "passed": False}
+    candidate = {
+        "score": score,
+        "suite": suite,
+        "passed": True,
+        "latencyMs": 12.5,
+        "peakRssMb": 640,
+        "tokensPerSecond": 21,
+        "command": "private-command-marker",
+        "modelId": "private-model-marker",
+        "notes": "private-notes-marker",
+    }
+    (run / "eval-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+    (run / "eval-candidate.json").write_text(json.dumps(candidate), encoding="utf-8")
+    return run
+
+
 def _check_factory_scorecards() -> None:
     meta = _modern_requests()[0]["_meta"]
     tool = "get_factory_run_scorecard"
@@ -981,36 +1003,17 @@ def _check_factory_scorecards() -> None:
         server.parent.mkdir(parents=True)
         server.write_bytes(SERVER.read_bytes())
 
-        def write_receipts(run_id: str, suite: str, score: float) -> Path:
-            run = root / "runs" / run_id
-            run.mkdir(parents=True)
-            baseline = {"score": 0.25, "suite": "suite-a", "passed": False}
-            candidate = {
-                "score": score,
-                "suite": suite,
-                "passed": True,
-                "latencyMs": 12.5,
-                "peakRssMb": 640,
-                "tokensPerSecond": 21,
-                "command": "private-command-marker",
-                "modelId": "private-model-marker",
-                "notes": "private-notes-marker",
-            }
-            (run / "eval-baseline.json").write_text(
-                json.dumps(baseline), encoding="utf-8"
-            )
-            (run / "eval-candidate.json").write_text(
-                json.dumps(candidate), encoding="utf-8"
-            )
-            return run
-
-        comparable = write_receipts("fixture-comparable", "suite-a", 0.75)
+        comparable = _seed_factory_scorecard_receipts(
+            root, "fixture-comparable", "suite-a", 0.75
+        )
         (comparable / "decision.json").write_text(
             json.dumps({"decision": "ship", "reason": "private-reason-marker"}),
             encoding="utf-8",
         )
-        write_receipts("fixture-other-suite", "suite-b", 0.75)
-        write_receipts("fixture-infinite", "suite-a", float("inf"))
+        _seed_factory_scorecard_receipts(root, "fixture-other-suite", "suite-b", 0.75)
+        _seed_factory_scorecard_receipts(
+            root, "fixture-infinite", "suite-a", float("inf")
+        )
         linked = root / "runs" / "fixture-linked"
         linked.mkdir()
         (linked / "eval-baseline.json").symlink_to(comparable / "eval-baseline.json")
