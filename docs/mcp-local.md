@@ -62,7 +62,8 @@ and a sanitized failure summary when present. They never read run configs,
 logs, evaluation data, prompts, outputs, checkpoints, or advisory pointers, and
 they cannot mutate or resume a run. `list_factory_runs` accepts an optional
 `filter` (`all`, `active`, `terminal`, `failed`, `imported`, or `stale`) and a
-limit up to 25.
+limit up to 25. It refuses to return partial results when the run directory
+contains more than 500 entries.
 
 Run `python3 scripts/mcp/smoke.py` to check both protocol versions and verify
 that evidence comes from the public revision.

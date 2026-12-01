@@ -39,12 +39,26 @@ PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
 MAX_FACTORY_RUNS = 25
+MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_STATUS_BYTES = 16_384
 FACTORY_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 PRIVATE_FAILURE_MARKERS = (
-    "prompt", "completion", "gold", "prediction", "trajectory", "raw_log",
-    "checkpoint", "weights", "optimizer", "api_key", "secret", "password",
-    "credential", "dataset_content", "output_text", "token",
+    "prompt",
+    "completion",
+    "gold",
+    "prediction",
+    "trajectory",
+    "raw_log",
+    "checkpoint",
+    "weights",
+    "optimizer",
+    "api_key",
+    "secret",
+    "password",
+    "credential",
+    "dataset_content",
+    "output_text",
+    "token",
 )
 EVIDENCE_PAGE = {
     "offset": {
@@ -635,9 +649,7 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
     if run_dir.parent != root or not FACTORY_RUN_ID.fullmatch(run_dir.name):
         raise ValueError("Run directory is unavailable")
     directory_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     )
     root_fd = os.open(root, directory_flags)
     try:
@@ -668,7 +680,10 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
                 raw = b"".join(chunks)
                 if len(raw) > MAX_FACTORY_STATUS_BYTES:
                     raise ValueError("Run status is unavailable")
-                source = json.loads(raw)
+                try:
+                    source = json.loads(raw)
+                except RecursionError as exc:
+                    raise ValueError("Run status is unavailable") from exc
             finally:
                 os.close(fd)
         finally:
@@ -697,12 +712,14 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
         "failed",
     }
     if (
-        schema != 1
+        type(schema) is not int
+        or schema != 1
         or run_id != run_dir.name
         or not isinstance(run_id, str)
         or not FACTORY_RUN_ID.fullmatch(run_id)
         or type(revision) is not int
         or revision < 1
+        or not isinstance(phase, str)
         or phase not in phases
         or not isinstance(updated_at, str)
         or len(updated_at) > 40
@@ -715,9 +732,13 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
     except ValueError as exc:
         raise ValueError("Run status is unavailable") from exc
 
-    stale = phase not in {"decided", "failed"} and (
-        dt.datetime.now(dt.timezone.utc) - parsed.astimezone(dt.timezone.utc)
-    ).total_seconds() > 24 * 60 * 60
+    stale = (
+        phase not in {"decided", "failed"}
+        and (
+            dt.datetime.now(dt.timezone.utc) - parsed.astimezone(dt.timezone.utc)
+        ).total_seconds()
+        > 24 * 60 * 60
+    )
     result: dict[str, Any] = {
         "run_id": run_id,
         "revision": revision,
@@ -749,21 +770,38 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
 
 def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
     root = ROOT / "runs"
-    if root.is_symlink() or not root.is_dir():
-        return {"runs": [], "truncated": False}
     wanted_filter = args.get("filter", "all")
-    if wanted_filter not in {"all", "active", "terminal", "failed", "imported", "stale"}:
-        return _tool_error("Invalid filter. Use all, active, terminal, failed, imported, or stale.")
+    if wanted_filter not in {
+        "all",
+        "active",
+        "terminal",
+        "failed",
+        "imported",
+        "stale",
+    }:
+        return _tool_error(
+            "Invalid filter. Use all, active, terminal, failed, imported, or stale."
+        )
+    if root.is_symlink():
+        return _tool_error("Local run directory is unavailable.")
+    if not root.exists():
+        return {"runs": [], "truncated": False}
+    if not root.is_dir():
+        return _tool_error("Local run directory is unavailable.")
     limit = args.get("limit", 10)
     try:
         candidates = []
         with os.scandir(root) as entries:
-            scanned = 0
+            entry_count = 0
             for entry in entries:
-                if scanned >= 500:
-                    break
-                scanned += 1
-                if entry.is_dir(follow_symlinks=False) and FACTORY_RUN_ID.fullmatch(entry.name):
+                entry_count += 1
+                if entry_count > MAX_FACTORY_DIRECTORY_ENTRIES:
+                    return _tool_error(
+                        "Run directory exceeds the safe listing limit; refusing partial results."
+                    )
+                if entry.is_dir(follow_symlinks=False) and FACTORY_RUN_ID.fullmatch(
+                    entry.name
+                ):
                     candidates.append(root / entry.name)
         candidates.sort(key=lambda path: path.name)
         statuses = []
@@ -782,15 +820,21 @@ def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
             reverse=True,
         )
         selected = [
-            status for status in statuses
+            status
+            for status in statuses
             if wanted_filter == "all"
-            or (wanted_filter == "active" and status["phase"] not in {"decided", "failed"})
-            or (wanted_filter == "terminal" and status["phase"] in {"decided", "failed"})
+            or (
+                wanted_filter == "active"
+                and status["phase"] not in {"decided", "failed"}
+            )
+            or (
+                wanted_filter == "terminal" and status["phase"] in {"decided", "failed"}
+            )
             or (wanted_filter == "failed" and status["phase"] == "failed")
             or (wanted_filter == "imported" and status["imported"])
             or (wanted_filter == "stale" and status["stale"])
         ]
-        return {"runs": selected[:limit], "truncated": len(selected) > limit or scanned >= 500}
+        return {"runs": selected[:limit], "truncated": len(selected) > limit}
     except OSError:
         return _tool_error("Local run status is unavailable.")
 
