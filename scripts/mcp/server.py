@@ -252,8 +252,18 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "slug": {"type": "string", "maxLength": 100},
-                "offset": {"type": "integer", "minimum": 0, "maximum": 500, "default": 0},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 500,
+                    "default": 0,
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "default": 10,
+                },
             },
             "additionalProperties": False,
         },
