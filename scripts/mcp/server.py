@@ -7,6 +7,7 @@ Uses tracked recipes, learning paths, experiment evidence, and public dossiers.
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import os
@@ -60,6 +61,8 @@ EVIDENCE_PAGE = {
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
+local_factory_status = False
+FACTORY_TOOLS = frozenset({"list_factory_runs", "get_factory_run"})
 SERVER_INFO = {"name": "posttrainllm-local", "version": "1.5.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
@@ -938,8 +941,16 @@ TOOL_HANDLERS = {
 }
 
 
+def _tool_is_available(name: str) -> bool:
+    return local_factory_status or name not in FACTORY_TOOLS
+
+
 def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
-    if not isinstance(name, str) or name not in TOOL_SCHEMAS:
+    if (
+        not isinstance(name, str)
+        or name not in TOOL_SCHEMAS
+        or not _tool_is_available(name)
+    ):
         return _tool_error("Unknown tool.")
     schema = TOOL_SCHEMAS[name]
     if not isinstance(arguments, dict) or not (
@@ -1027,7 +1038,10 @@ def _discover(request_id: Any) -> dict[str, Any]:
 
 
 def _tool_list(_: Any) -> dict[str, Any]:
-    return {"resultType": "complete", "tools": TOOLS}
+    return {
+        "resultType": "complete",
+        "tools": [tool for tool in TOOLS if _tool_is_available(tool["name"])],
+    }
 
 
 def _tool_dispatch(params: Any) -> dict[str, Any]:
@@ -1075,6 +1089,14 @@ def _handle(message: Any) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    global local_factory_status
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--local-factory-status",
+        action="store_true",
+        help="Expose bounded lifecycle status from this checkout's runs/ directory.",
+    )
+    local_factory_status = parser.parse_args().local_factory_status
     for line in sys.stdin:
         request: Any = None
         try:

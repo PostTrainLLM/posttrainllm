@@ -10,6 +10,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
+FACTORY_OPT_IN = "--local-factory-status"
 
 
 def _modern_requests() -> list[dict[str, object]]:
@@ -92,11 +93,11 @@ def _modern_requests() -> list[dict[str, object]]:
 
 
 def _run_server(
-    requests: list[dict[str, object]], server: Path = SERVER
+    requests: list[dict[str, object]], server: Path = SERVER, *server_args: str
 ) -> list[dict[str, object]]:
     payload = "".join(json.dumps(request) + "\n" for request in requests)
     proc = subprocess.run(
-        [sys.executable, str(server)],
+        [sys.executable, str(server), *server_args],
         input=payload,
         text=True,
         capture_output=True,
@@ -129,8 +130,6 @@ def _check_modern() -> None:
         "browse_learning_artifacts",
         "browse_benchmarks",
         "browse_gallery_leaderboard",
-        "list_factory_runs",
-        "get_factory_run",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -682,7 +681,7 @@ def _check_run_limit(meta: dict[str, Any]) -> None:
         runs.mkdir()
         for index in range(501):
             (runs / f"empty-{index:03d}").mkdir()
-        response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
         assert response["result"]["isError"] is True
 
 
@@ -692,7 +691,7 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
         server.write_bytes(SERVER.read_bytes())
-        response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
         assert response["result"]["structuredContent"] == {
             "runs": [],
             "truncated": False,
@@ -718,7 +717,7 @@ def _check_unusable_run_directories(meta: dict[str, Any]) -> None:
                 runs.symlink_to(outside, target_is_directory=True)
             else:
                 runs.write_text("not a directory", encoding="utf-8")
-            response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+            response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
             assert response["result"]["isError"] is True
 
 
@@ -751,7 +750,7 @@ def _check_invalid_status_files(meta: dict[str, Any]) -> None:
                 ("fixture-oversized", "fixture-directory-status"), start=1
             )
         ]
-        responses = _run_server(requests, server)
+        responses = _run_server(requests, server, FACTORY_OPT_IN)
         assert all(response["result"]["isError"] for response in responses)
 
 
@@ -763,7 +762,10 @@ def _check_factory_runs() -> None:
         server.parent.mkdir(parents=True)
         server.write_bytes(SERVER.read_bytes())
         _seed_factory_run_fixtures(root)
-        responses = _run_server(_factory_run_requests(meta), server)
+        requests = _factory_run_requests(meta)
+        disabled = _run_server([requests[0], requests[8]], server)
+        assert all(response["result"]["isError"] for response in disabled)
+        responses = _run_server(requests, server, FACTORY_OPT_IN)
         _assert_factory_run_responses(responses)
     _check_run_limit(meta)
     _check_missing_run_directory(meta)

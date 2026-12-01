@@ -19,7 +19,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. Its thirteen tools cover:
+The server uses MCP's stdio JSON-RPC transport. Its eleven public-data tools cover:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -28,7 +28,6 @@ The server uses MCP's stdio JSON-RPC transport. Its thirteen tools cover:
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
 - `browse_gallery_leaderboard`
-- `list_factory_runs` and `get_factory_run`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -55,8 +54,9 @@ gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
 parameter counts, and training metadata. The response includes the export
 timestamp and a source pinned to the cached public revision.
 
-`list_factory_runs` and `get_factory_run` expose the Runs hub's lifecycle view
-from the fixed local `runs/` directory. They read only bounded
+To use the Runs hub lifecycle view, add `--local-factory-status` to the local
+client's arguments after the server path. This enables `list_factory_runs`
+and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
 `run-status.json` metadata and return phase, revision, timestamp, stale status,
 and a machine-readable failure code when present. Free-text failure summaries
 are withheld. They never read run configs,

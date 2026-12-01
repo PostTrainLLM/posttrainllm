@@ -42,7 +42,10 @@ test("client-style stdio config launches the local server and reads synthetic ru
       configPath,
       JSON.stringify({
         mcpServers: {
-          posttrainllm: { command: "python3", args: [fixtureServer] },
+          posttrainllm: {
+            command: "python3",
+            args: [fixtureServer, "--local-factory-status"],
+          },
         },
       }),
     );
