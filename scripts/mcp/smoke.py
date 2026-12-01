@@ -598,6 +598,16 @@ def _factory_run_requests(meta: dict[str, Any]) -> list[dict[str, Any]]:
         ("list_factory_runs", {"filter": "invalid"}),
         ("get_factory_run", {"run_id": "fixture-unsafe-summary"}),
         ("get_factory_run", {"run_id": "fixture-decided"}),
+        ("list_factory_runs", {"limit": 5}),
+        ("list_factory_runs", {"limit": 0}),
+        ("list_factory_runs", {"limit": -1}),
+        ("list_factory_runs", {"limit": 26}),
+        ("list_factory_runs", {"limit": True}),
+        ("list_factory_runs", {"limit": "10"}),
+        ("get_factory_run", {}),
+        ("get_factory_run", {"run_id": []}),
+        ("get_factory_run", {"run_id": 1}),
+        ("get_factory_run", {"run_id": "fixture-deeply-nested"}),
     ]
     return [
         {
@@ -655,6 +665,9 @@ def _assert_factory_run_responses(responses: list[dict[str, Any]]) -> None:
     }
     assert "token leaked" not in json.dumps(responses[17])
     assert responses[18]["result"]["structuredContent"]["run"]["stale"] is False
+    assert responses[19]["result"]["structuredContent"]["truncated"] is False
+    assert len(responses[19]["result"]["structuredContent"]["runs"]) == 5
+    assert all(response["result"]["isError"] for response in responses[20:29])
 
 
 def _check_run_limit(meta: dict[str, Any]) -> None:
@@ -686,6 +699,62 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
         }
 
 
+def _write_fixture_server(root: Path) -> Path:
+    server = root / "scripts/mcp/server.py"
+    server.parent.mkdir(parents=True)
+    server.write_bytes(SERVER.read_bytes())
+    return server
+
+
+def _check_unusable_run_directories(meta: dict[str, Any]) -> None:
+    for kind in ("symlink", "file"):
+        with tempfile.TemporaryDirectory(prefix="posttrain-mcp-bad-runs-") as directory:
+            root = Path(directory)
+            server = _write_fixture_server(root)
+            runs = root / "runs"
+            if kind == "symlink":
+                outside = root / "outside"
+                outside.mkdir()
+                runs.symlink_to(outside, target_is_directory=True)
+            else:
+                runs.write_text("not a directory", encoding="utf-8")
+            response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+            assert response["result"]["isError"] is True
+
+
+def _check_invalid_status_files(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix="posttrain-mcp-invalid-status-"
+    ) as directory:
+        root = Path(directory)
+        server = _write_fixture_server(root)
+        runs = root / "runs"
+        runs.mkdir()
+        oversized = runs / "fixture-oversized"
+        oversized.mkdir()
+        (oversized / "run-status.json").write_text(" " * 16_385, encoding="utf-8")
+        directory_status = runs / "fixture-directory-status"
+        directory_status.mkdir()
+        (directory_status / "run-status.json").mkdir()
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "_meta": meta,
+                "params": {
+                    "name": "get_factory_run",
+                    "arguments": {"run_id": run_id},
+                },
+            }
+            for index, run_id in enumerate(
+                ("fixture-oversized", "fixture-directory-status"), start=1
+            )
+        ]
+        responses = _run_server(requests, server)
+        assert all(response["result"]["isError"] for response in responses)
+
+
 def _check_factory_runs() -> None:
     meta = _modern_requests()[0]["_meta"]
     with tempfile.TemporaryDirectory(prefix="posttrain-mcp-runs-") as directory:
@@ -698,6 +767,8 @@ def _check_factory_runs() -> None:
         _assert_factory_run_responses(responses)
     _check_run_limit(meta)
     _check_missing_run_directory(meta)
+    _check_unusable_run_directories(meta)
+    _check_invalid_status_files(meta)
 
 
 def main() -> int:

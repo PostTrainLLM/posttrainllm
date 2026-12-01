@@ -815,10 +815,20 @@ def _factory_filter_error(wanted: Any) -> str | None:
     return "Invalid filter. Use all, active, terminal, failed, imported, or stale."
 
 
+def _factory_limit_error(limit: Any) -> str | None:
+    if type(limit) is int and 1 <= limit <= MAX_FACTORY_RUNS:
+        return None
+    return f"Invalid limit. Use an integer from 1 to {MAX_FACTORY_RUNS}."
+
+
 def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
     root = ROOT / "runs"
     wanted = args.get("filter", "all")
     error = _factory_filter_error(wanted)
+    if error:
+        return _tool_error(error)
+    limit = args.get("limit", 10)
+    error = _factory_limit_error(limit)
     if error:
         return _tool_error(error)
     if root.is_symlink():
@@ -827,7 +837,6 @@ def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
         return {"runs": [], "truncated": False}
     if not root.is_dir():
         return _tool_error("Local run directory is unavailable.")
-    limit = args.get("limit", 10)
     try:
         candidates = _factory_run_directories(root)
         if candidates is None:
@@ -858,8 +867,8 @@ def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _get_factory_run(args: dict[str, Any]) -> dict[str, Any]:
-    run_id = args["run_id"]
-    if not FACTORY_RUN_ID.fullmatch(run_id):
+    run_id = args.get("run_id")
+    if not isinstance(run_id, str) or not FACTORY_RUN_ID.fullmatch(run_id):
         return _tool_error("Invalid run_id.")
     try:
         return {"run": _factory_status(ROOT / "runs" / run_id)}
