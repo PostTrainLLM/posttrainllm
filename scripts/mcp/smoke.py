@@ -460,6 +460,22 @@ def _check_factory_runs() -> None:
             ),
             encoding="utf-8",
         )
+        stale = runs / "fixture-stale-imported"
+        stale.mkdir()
+        (stale / "run-status.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "run_id": "fixture-stale-imported",
+                    "revision": 1,
+                    "phase": "training",
+                    "updated_at": "2000-01-01T00:00:00Z",
+                    "failure": None,
+                    "imported": True,
+                }
+            ),
+            encoding="utf-8",
+        )
         escaped = root / "outside"
         escaped.mkdir()
         (escaped / "run-status.json").write_text(
@@ -535,6 +551,21 @@ def _check_factory_runs() -> None:
             ),
             encoding="utf-8",
         )
+        boundary_time = runs / "fixture-boundary-time"
+        boundary_time.mkdir()
+        (boundary_time / "run-status.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "run_id": "fixture-boundary-time",
+                    "revision": 1,
+                    "phase": "failed",
+                    "updated_at": "9999-12-31T23:59:59-01:00",
+                    "failure": {"code": "timestamp-invalid", "summary": "private text"},
+                }
+            ),
+            encoding="utf-8",
+        )
         nested = runs / "fixture-deeply-nested"
         nested.mkdir()
         (nested / "run-status.json").write_text(
@@ -551,6 +582,12 @@ def _check_factory_runs() -> None:
         calls = [
             ("list_factory_runs", {}),
             ("list_factory_runs", {"filter": "failed"}),
+            ("list_factory_runs", {"filter": "active"}),
+            ("list_factory_runs", {"filter": "terminal"}),
+            ("list_factory_runs", {"filter": "imported"}),
+            ("list_factory_runs", {"filter": "stale"}),
+            ("list_factory_runs", {"filter": "all"}),
+            ("list_factory_runs", {"filter": "all", "limit": 1}),
             ("get_factory_run", {"run_id": "fixture-active"}),
             ("get_factory_run", {"run_id": "../outside"}),
             ("list_factory_runs", {"filter": "../../"}),
@@ -558,7 +595,9 @@ def _check_factory_runs() -> None:
             ("get_factory_run", {"run_id": "fixture-status-link"}),
             ("get_factory_run", {"run_id": "fixture-malformed-phase"}),
             ("get_factory_run", {"run_id": "fixture-boolean-schema"}),
+            ("get_factory_run", {"run_id": "fixture-boundary-time"}),
             ("list_factory_runs", {"filter": "invalid"}),
+            ("get_factory_run", {"run_id": "fixture-unsafe-summary"}),
         ]
         requests = [
             {
@@ -573,24 +612,54 @@ def _check_factory_runs() -> None:
         responses = _run_server(requests, server)
         listed = responses[0]["result"]["structuredContent"]
         assert [item["run_id"] for item in listed["runs"]] == [
+            "fixture-unsafe-summary",
             "fixture-failed",
             "fixture-active",
+            "fixture-stale-imported",
         ]
-        assert listed["runs"][0]["failure"] == {
-            "code": "evaluation-failed",
-            "summary": "Evaluation gate failed.",
-        }
+        assert listed["runs"][0]["failure"] == {"code": "failed"}
+        assert listed["runs"][1]["failure"] == {"code": "evaluation-failed"}
+        assert all("summary" not in item.get("failure", {}) for item in listed["runs"])
         assert all(
             "config" not in json.dumps(item)
             and "private command" not in json.dumps(item)
+            and "token leaked" not in json.dumps(item)
             for item in listed["runs"]
         )
         assert (
             responses[1]["result"]["structuredContent"]["runs"][0]["run_id"]
-            == "fixture-failed"
+            == "fixture-unsafe-summary"
         )
-        assert responses[2]["result"]["structuredContent"]["run"]["revision"] == 2
-        assert all(response["result"]["isError"] for response in responses[3:])
+        assert [
+            item["run_id"]
+            for item in responses[2]["result"]["structuredContent"]["runs"]
+        ] == [
+            "fixture-active",
+            "fixture-stale-imported",
+        ]
+        assert [
+            item["run_id"]
+            for item in responses[3]["result"]["structuredContent"]["runs"]
+        ] == [
+            "fixture-unsafe-summary",
+            "fixture-failed",
+        ]
+        assert [
+            item["run_id"]
+            for item in responses[4]["result"]["structuredContent"]["runs"]
+        ] == ["fixture-failed", "fixture-stale-imported"]
+        assert responses[5]["result"]["structuredContent"]["runs"][0]["stale"] is True
+        assert responses[6]["result"]["structuredContent"]["runs"] == listed["runs"]
+        assert responses[7]["result"]["structuredContent"] == {
+            "runs": [listed["runs"][0]],
+            "truncated": True,
+        }
+        assert responses[8]["result"]["structuredContent"]["run"]["revision"] == 2
+        assert all(response["result"]["isError"] for response in responses[9:17])
+        assert responses[17]["result"]["structuredContent"]["run"]["failure"] == {
+            "code": "failed"
+        }
+        assert "token leaked" not in json.dumps(responses[17])
 
         with tempfile.TemporaryDirectory(
             prefix="posttrain-mcp-too-many-runs-"
@@ -622,6 +691,25 @@ def _check_factory_runs() -> None:
             missing_server = missing_root / "scripts/mcp/server.py"
             missing_server.parent.mkdir(parents=True)
             missing_server.write_bytes(SERVER.read_bytes())
+            missing_runs = _run_server(
+                [
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "_meta": meta,
+                        "params": {
+                            "name": "list_factory_runs",
+                            "arguments": {"filter": "all"},
+                        },
+                    }
+                ],
+                missing_server,
+            )[0]
+            assert missing_runs["result"]["structuredContent"] == {
+                "runs": [],
+                "truncated": False,
+            }
             invalid_filter = _run_server(
                 [
                     {

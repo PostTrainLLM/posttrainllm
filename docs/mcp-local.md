@@ -58,7 +58,8 @@ timestamp and a source pinned to the cached public revision.
 `list_factory_runs` and `get_factory_run` expose the Runs hub's lifecycle view
 from the fixed local `runs/` directory. They read only bounded
 `run-status.json` metadata and return phase, revision, timestamp, stale status,
-and a sanitized failure summary when present. They never read run configs,
+and a machine-readable failure code when present. Free-text failure summaries
+are withheld. They never read run configs,
 logs, evaluation data, prompts, outputs, checkpoints, or advisory pointers, and
 they cannot mutate or resume a run. `list_factory_runs` accepts an optional
 `filter` (`all`, `active`, `terminal`, `failed`, `imported`, or `stale`) and a

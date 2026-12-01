@@ -42,24 +42,6 @@ MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_STATUS_BYTES = 16_384
 FACTORY_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
-PRIVATE_FAILURE_MARKERS = (
-    "prompt",
-    "completion",
-    "gold",
-    "prediction",
-    "trajectory",
-    "raw_log",
-    "checkpoint",
-    "weights",
-    "optimizer",
-    "api_key",
-    "secret",
-    "password",
-    "credential",
-    "dataset_content",
-    "output_text",
-    "token",
-)
 EVIDENCE_PAGE = {
     "offset": {
         "type": "integer",
@@ -729,14 +711,13 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
         parsed = dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             raise ValueError
-    except ValueError as exc:
+        updated_utc = parsed.astimezone(dt.timezone.utc)
+    except (OverflowError, ValueError) as exc:
         raise ValueError("Run status is unavailable") from exc
 
     stale = (
         phase not in {"decided", "failed"}
-        and (
-            dt.datetime.now(dt.timezone.utc) - parsed.astimezone(dt.timezone.utc)
-        ).total_seconds()
+        and (dt.datetime.now(dt.timezone.utc) - updated_utc).total_seconds()
         > 24 * 60 * 60
     )
     result: dict[str, Any] = {
@@ -752,19 +733,13 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
         if not isinstance(failure, dict):
             raise ValueError("Run status is unavailable")
         code = _field(failure, "code")
-        summary = _field(failure, "summary")
-        if (
-            not isinstance(code, str)
-            or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", code)
-            or not isinstance(summary, str)
-            or not summary
-            or len(summary) > 240
-            or "\n" in summary
-            or "\r" in summary
-            or any(marker in summary.lower() for marker in PRIVATE_FAILURE_MARKERS)
+        if not isinstance(code, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9._-]{0,63}", code
         ):
             raise ValueError("Run status is unavailable")
-        result["failure"] = {"code": code, "summary": summary}
+        # Free-text failure summaries may contain private data despite the
+        # lifecycle writer's sanitizer. Expose only the constrained code.
+        result["failure"] = {"code": code}
     return result
 
 

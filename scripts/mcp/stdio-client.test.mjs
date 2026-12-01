@@ -7,6 +7,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("./server.py", import.meta.url));
+const SMOKE = fileURLToPath(new URL("./smoke.py", import.meta.url));
+const REPO = path.resolve(path.dirname(SERVER), "../..");
 
 test("client-style stdio config launches the local server and reads synthetic run status", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "posttrainllm-mcp-client-"));
@@ -86,4 +88,16 @@ test("client-style stdio config launches the local server and reads synthetic ru
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("Python MCP smoke covers catalog, private-data, and factory-run edge cases", () => {
+  const child = spawnSync("python3", [SMOKE], {
+    cwd: REPO,
+    env: { PATH: process.env.PATH, PYTHONIOENCODING: "utf-8" },
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stderr, "");
+  assert.match(child.stdout, /MCP stdio smoke passed/);
 });
