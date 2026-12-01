@@ -180,7 +180,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 13
+    assert len(legacy_responses[1]["result"]["tools"]) == 11
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
