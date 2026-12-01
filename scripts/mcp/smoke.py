@@ -311,6 +311,16 @@ def _seed_dossier_catalogs(root: Path) -> None:
     (root / report_cards / "unpaired.json").write_text("{}", encoding="utf-8")
 
 
+def _replace_unpublished_evidence(root: Path) -> None:
+    docs = root / "docs"
+    (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
+    (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
+    report_cards = root / "browser/public/report-cards"
+    (report_cards / "qwen06-sql-routed-v1.json").write_text(
+        '{"title":"Unpublished replacement"}', encoding="utf-8"
+    )
+
+
 def _check_evidence_snapshot() -> None:
     with tempfile.TemporaryDirectory(prefix="posttrain-mcp-evidence-") as directory:
         root = Path(directory)
@@ -361,13 +371,7 @@ def _check_evidence_snapshot() -> None:
         git("commit", "-m", "Public snapshot")
         revision = git("rev-parse", "HEAD")
         git("update-ref", "refs/remotes/origin/main", revision)
-        source.write_text("Unpublished local commit", encoding="utf-8")
-        studies = docs / "studies/registry.json"
-        studies.write_text('{"studies":[]}', encoding="utf-8")
-        report_cards = root / "browser/public/report-cards"
-        (report_cards / "qwen06-sql-routed-v1.json").write_text(
-            '{"title":"Unpublished replacement"}', encoding="utf-8"
-        )
+        _replace_unpublished_evidence(root)
         git("commit", "-am", "Unpublished replacement")
         git("replace", revision, "HEAD")
 
