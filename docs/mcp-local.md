@@ -4,7 +4,8 @@ PostTrainLLM exposes a small read-only Model Context Protocol server for agent
 clients. It uses the [2026-07-28 stateless protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 with fallback support for the [2025-11-25 initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
 It reads the tracked recipe registry, learning-path registry, and public
-experiment archive in `docs/attempts.json`.
+experiment archive in `docs/attempts.json`. It also summarizes numeric metrics
+from training-log JSONL supplied in the tool call.
 
 Start it from a local client using the repository's Python 3 interpreter:
 
@@ -19,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. Its eleven public-data tools cover:
+The server uses MCP's stdio JSON-RPC transport and advertises twelve tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -28,6 +29,7 @@ The server uses MCP's stdio JSON-RPC transport. Its eleven public-data tools cov
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
 - `browse_gallery_leaderboard`
+- `summarize_training_log`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -54,6 +56,12 @@ gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
 parameter counts, and training metadata. The response includes the export
 timestamp and a source pinned to the cached public revision.
 
+`summarize_training_log` accepts a caller-supplied JSONL string in the existing
+`TrainLog` schema. It returns fixed status and provenance, event counts, and
+bounded numeric series for loss, learning rate, validation loss, step rate, and
+spike steps. It does not read a path, return log text, upload the payload, or
+start or control training.
+
 To use the Runs hub lifecycle view, add `--local-factory-status` to the local
 client's arguments after the server path. This enables `list_factory_runs`
 and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
@@ -66,5 +74,6 @@ they cannot mutate or resume a run. `list_factory_runs` accepts an optional
 limit up to 25. It refuses to return partial results when the run directory
 contains more than 500 entries.
 
-Run `python3 scripts/mcp/smoke.py` to check both protocol versions and verify
-that evidence comes from the public revision.
+Run `python3 scripts/mcp/smoke.py` and
+`node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
+synthetic log summaries, and evidence from the public revision.

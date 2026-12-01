@@ -130,6 +130,7 @@ def _check_modern() -> None:
         "browse_learning_artifacts",
         "browse_benchmarks",
         "browse_gallery_leaderboard",
+        "summarize_training_log",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -164,6 +165,99 @@ def _check_modern() -> None:
     assert responses[13]["result"]["isError"] is True
 
 
+def _check_training_log_tool() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    valid = "\n".join(
+        json.dumps(item)
+        for item in [
+            {"type": "meta", "preset": "PRIVATE-PRESET-MARKER", "seed": "secret"},
+            {
+                "type": "step",
+                "step": 1,
+                "loss": 2.5,
+                "lr": 0.1,
+                "step_per_s": 4.0,
+                "spike": True,
+                "private_text": "PRIVATE-STEP-MARKER",
+            },
+            {"type": "val", "step": 1, "val_loss": 1.75},
+            {"type": "step", "step": 2, "loss": 1.25, "lr": 0.05},
+            {"type": "done", "step": 2, "loss": 1.25, "total_s": 0.5},
+        ]
+    )
+    in_progress = json.dumps(
+        {"type": "step", "step": 3, "loss": float("nan"), "lr": 0.0}
+    )
+    malformed = "PRIVATE-MALFORMED-MARKER\n{" + "\n"
+    deep = "[" * 1200 + "]" * 1200
+    too_many_lines = "x\n" * 4097
+    too_many = "\n".join(
+        json.dumps({"type": "step", "step": index}) for index in range(1001)
+    )
+    calls = [
+        ("summarize_training_log", {"jsonl": valid}),
+        ("summarize_training_log", {"jsonl": in_progress}),
+        ("summarize_training_log", {"jsonl": malformed}),
+        ("summarize_training_log", {"jsonl": ""}),
+        ("summarize_training_log", {"jsonl": "x" * 256001}),
+        ("summarize_training_log", {"jsonl": "é" * 128001}),
+        ("summarize_training_log", {"jsonl": deep}),
+        ("summarize_training_log", {"jsonl": too_many_lines}),
+        ("summarize_training_log", {"jsonl": too_many}),
+        ("summarize_training_log", {"jsonl": 12}),
+        ("summarize_training_log", {"jsonl": valid, "path": "/private/data.jsonl"}),
+        ("summarize_training_log", {}),
+    ]
+    results = [
+        response["result"] for response in _call_snapshot_tools(SERVER, meta, calls)
+    ]
+    completed = results[0]["structuredContent"]["summary"]
+    assert completed["status"] == "completed"
+    assert completed["provenance"] == {
+        "source": "caller_supplied_payload",
+        "format": "posttrainllm_train_jsonl",
+        "schema_version": 1,
+    }
+    assert completed["event_counts"] == {
+        "steps": 2,
+        "validations": 1,
+        "completed": 1,
+        "meta": 1,
+    }
+    assert completed["loss_series"] == [
+        {"step": 1, "value": 2.5},
+        {"step": 2, "value": 1.25},
+    ]
+    assert completed["learning_rate_series"] == [
+        {"step": 1, "value": 0.1},
+        {"step": 2, "value": 0.05},
+    ]
+    assert completed["validation_loss_series"] == [{"step": 1, "value": 1.75}]
+    assert completed["step_rate_series"] == [{"step": 1, "value": 4.0}]
+    assert completed["spike_steps"] == [1]
+    in_progress_summary = results[1]["structuredContent"]["summary"]
+    assert in_progress_summary["status"] == "in_progress"
+    assert in_progress_summary["loss_series"] == []
+    assert in_progress_summary["learning_rate_series"] == [{"step": 3, "value": 0.0}]
+    assert results[2]["structuredContent"]["summary"]["status"] == "no_events"
+    assert results[3]["structuredContent"]["summary"]["status"] == "no_events"
+    assert results[6]["structuredContent"]["summary"]["status"] == "no_events"
+    assert "PRIVATE-MALFORMED-MARKER" not in json.dumps(results[2])
+    assert "PRIVATE-PRESET-MARKER" not in json.dumps(results[0])
+    assert "PRIVATE-STEP-MARKER" not in json.dumps(results[0])
+    errors = [results[index] for index in (4, 5, 7, 8, 9, 10, 11)]
+    assert all(result["isError"] for result in errors)
+    assert all(
+        result["content"][0]["text"]
+        in {
+            "Invalid or oversized training log payload.",
+            "Invalid value for jsonl.",
+            "Invalid tool arguments.",
+        }
+        for result in errors
+    )
+
+
 def _check_legacy() -> None:
     requests = [
         {
@@ -177,10 +271,23 @@ def _check_legacy() -> None:
             },
         },
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "summarize_training_log",
+                "arguments": {"jsonl": '{"type":"done","step":7}\n'},
+            },
+        },
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 11
+    assert len(legacy_responses[1]["result"]["tools"]) == 12
+    assert (
+        legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
+        == "completed"
+    )
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
@@ -782,7 +889,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 13
+        assert len(enabled_tools) == 14
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -801,7 +908,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 11
+        assert len(legacy_disabled[1]["result"]["tools"]) == 12
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
@@ -820,6 +927,7 @@ def _check_factory_runs() -> None:
 
 def main() -> int:
     _check_modern()
+    _check_training_log_tool()
     _check_legacy()
     _check_factory_runs()
     _check_evidence_snapshot()

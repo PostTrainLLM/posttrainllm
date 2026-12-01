@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import stat
@@ -39,6 +40,9 @@ GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
+MAX_TRAIN_LOG_BYTES = 256_000
+MAX_TRAIN_LOG_LINES = 4096
+MAX_TRAIN_LOG_EVENTS = 1000
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_STATUS_BYTES = 16_384
@@ -66,8 +70,8 @@ FACTORY_TOOLS = frozenset({"list_factory_runs", "get_factory_run"})
 SERVER_INFO = {"name": "posttrainllm-local", "version": "1.5.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "learning artifacts, benchmark replays, and gallery rankings. Dossiers and evidence use the cached "
-    "public origin/main revision."
+    "learning artifacts, benchmark replays, and gallery rankings. Summarize training logs only from "
+    "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
 )
 
 TOOLS = [
@@ -229,6 +233,27 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"benchmark_id": {"type": "string", "maxLength": 100}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "summarize_training_log",
+        "description": (
+            "Summarize a caller-supplied posttrainllm train JSONL payload. "
+            "Returns only fixed status/provenance and bounded numeric series; "
+            "does not read paths, expose log text, upload data, or run training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "jsonl": {
+                    "type": "string",
+                    "maxLength": MAX_TRAIN_LOG_BYTES,
+                    "description": "Caller-supplied UTF-8 JSONL from TrainLog.",
+                }
+            },
+            "required": ["jsonl"],
             "additionalProperties": False,
         },
     },
@@ -923,6 +948,110 @@ def _read_experiment_evidence(args: dict[str, Any]) -> dict[str, Any]:
         return _tool_error("The public evidence snapshot or source is unavailable.")
 
 
+def _finite_number(value: Any) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _training_log_error() -> dict[str, Any]:
+    return _tool_error("Invalid or oversized training log payload.")
+
+
+def _numeric_point(
+    item: dict[str, Any], field: str, step: int
+) -> dict[str, int | float] | None:
+    value = item.get(field)
+    return {"step": step, "value": value} if _finite_number(value) else None
+
+
+def _append_training_event(item: dict[str, Any], result: dict[str, Any]) -> int:
+    counts = result["event_counts"]
+    kind = item.get("type")
+    if kind == "meta":
+        counts["meta"] += 1
+        return 0
+    if kind not in ("step", "val", "done"):
+        return 0
+
+    step = item.get("step")
+    if type(step) is not int or step < 0:
+        return 1
+    if kind == "step":
+        counts["steps"] += 1
+        for key, field in (
+            ("loss_series", "loss"),
+            ("learning_rate_series", "lr"),
+            ("step_rate_series", "step_per_s"),
+        ):
+            point = _numeric_point(item, field, step)
+            if point is not None:
+                result[key].append(point)
+        if item.get("spike") is True:
+            result["spike_steps"].append(step)
+    elif kind == "val":
+        point = _numeric_point(item, "val_loss", step)
+        if point is not None:
+            result["validation_loss_series"].append(point)
+            counts["validations"] += 1
+    else:
+        counts["completed"] += 1
+    return 1
+
+
+def _summarize_training_log(args: dict[str, Any]) -> dict[str, Any]:
+    text = args["jsonl"]
+    try:
+        if len(text.encode("utf-8")) > MAX_TRAIN_LOG_BYTES:
+            return _training_log_error()
+    except UnicodeEncodeError:
+        return _training_log_error()
+
+    summary: dict[str, Any] = {
+        "event_counts": {"steps": 0, "validations": 0, "completed": 0, "meta": 0},
+        "loss_series": [],
+        "learning_rate_series": [],
+        "validation_loss_series": [],
+        "step_rate_series": [],
+        "spike_steps": [],
+    }
+    nonempty_lines = 0
+    event_count = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        nonempty_lines += 1
+        if nonempty_lines > MAX_TRAIN_LOG_LINES:
+            return _training_log_error()
+        try:
+            item = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(item, dict):
+            event_count += _append_training_event(item, summary)
+            if event_count > MAX_TRAIN_LOG_EVENTS:
+                return _training_log_error()
+
+    counts = summary["event_counts"]
+    summary["status"] = (
+        "completed"
+        if counts["completed"]
+        else "in_progress"
+        if counts["steps"] or counts["validations"]
+        else "no_events"
+    )
+    summary["provenance"] = {
+        "source": "caller_supplied_payload",
+        "format": "posttrainllm_train_jsonl",
+        "schema_version": 1,
+    }
+    return {"summary": summary}
+
+
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
@@ -936,6 +1065,7 @@ TOOL_HANDLERS = {
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
+    "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
 }
