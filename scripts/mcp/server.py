@@ -649,8 +649,7 @@ def _has_excessive_json_depth(raw: bytes) -> bool:
     return False
 
 
-def _factory_status(run_dir: Path) -> dict[str, Any]:
-    """Read and project only bounded lifecycle metadata; do not touch other run files."""
+def _read_factory_status(run_dir: Path) -> dict[str, Any]:
     root = ROOT / "runs"
     if run_dir.parent != root or not FACTORY_RUN_ID.fullmatch(run_dir.name):
         raise ValueError("Run directory is unavailable")
@@ -700,39 +699,50 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
         os.close(root_fd)
     if not isinstance(source, dict):
         raise ValueError("Run status is unavailable")
+    return source
 
+
+FACTORY_PHASES = {
+    "created",
+    "data-ready",
+    "training",
+    "trained",
+    "evaluating",
+    "evaluated",
+    "packaging",
+    "packaged",
+    "reporting",
+    "decided",
+    "failed",
+}
+
+
+def _factory_status_fields(
+    expected_run_id: str, source: dict[str, Any]
+) -> tuple[int, str, str]:
     run_id = _field(source, "run_id", "runId")
     revision = _field(source, "revision")
     phase = _field(source, "phase")
     updated_at = _field(source, "updated_at", "updatedAt")
     schema = _field(source, "schema_version", "schemaVersion")
-    phases = {
-        "created",
-        "data-ready",
-        "training",
-        "trained",
-        "evaluating",
-        "evaluated",
-        "packaging",
-        "packaged",
-        "reporting",
-        "decided",
-        "failed",
-    }
     if (
         type(schema) is not int
         or schema != 1
-        or run_id != run_dir.name
+        or run_id != expected_run_id
         or not isinstance(run_id, str)
         or not FACTORY_RUN_ID.fullmatch(run_id)
         or type(revision) is not int
         or revision < 1
         or not isinstance(phase, str)
-        or phase not in phases
+        or phase not in FACTORY_PHASES
         or not isinstance(updated_at, str)
         or len(updated_at) > 40
     ):
         raise ValueError("Run status is unavailable")
+    return revision, phase, updated_at
+
+
+def _factory_status_is_stale(phase: str, updated_at: str) -> bool:
     try:
         parsed = dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
@@ -740,49 +750,77 @@ def _factory_status(run_dir: Path) -> dict[str, Any]:
         updated_utc = parsed.astimezone(dt.timezone.utc)
     except (OverflowError, ValueError) as exc:
         raise ValueError("Run status is unavailable") from exc
+    age = dt.datetime.now(dt.timezone.utc) - updated_utc
+    return phase not in {"decided", "failed"} and age.total_seconds() > 24 * 60 * 60
 
-    stale = (
-        phase not in {"decided", "failed"}
-        and (dt.datetime.now(dt.timezone.utc) - updated_utc).total_seconds()
-        > 24 * 60 * 60
-    )
+
+def _factory_failure(source: dict[str, Any], phase: str) -> dict[str, str] | None:
+    if phase != "failed":
+        return None
+    failure = _field(source, "failure")
+    code = _field(failure, "code") if isinstance(failure, dict) else None
+    if not isinstance(code, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{0,63}", code
+    ):
+        raise ValueError("Run status is unavailable")
+    return {"code": code}
+
+
+def _factory_status(run_dir: Path) -> dict[str, Any]:
+    """Read and project only bounded lifecycle metadata; do not touch other run files."""
+    source = _read_factory_status(run_dir)
+    revision, phase, updated_at = _factory_status_fields(run_dir.name, source)
     result: dict[str, Any] = {
-        "run_id": run_id,
+        "run_id": run_dir.name,
         "revision": revision,
         "phase": phase,
         "updated_at": updated_at,
-        "stale": stale,
+        "stale": _factory_status_is_stale(phase, updated_at),
         "imported": _field(source, "imported") is True,
     }
-    failure = _field(source, "failure")
-    if phase == "failed":
-        if not isinstance(failure, dict):
-            raise ValueError("Run status is unavailable")
-        code = _field(failure, "code")
-        if not isinstance(code, str) or not re.fullmatch(
-            r"[a-z0-9][a-z0-9._-]{0,63}", code
-        ):
-            raise ValueError("Run status is unavailable")
-        # Free-text failure summaries may contain private data despite the
-        # lifecycle writer's sanitizer. Expose only the constrained code.
-        result["failure"] = {"code": code}
+    failure = _factory_failure(source, phase)
+    if failure is not None:
+        result["failure"] = failure
     return result
+
+
+def _factory_run_directories(root: Path) -> list[Path] | None:
+    candidates = []
+    with os.scandir(root) as entries:
+        for index, entry in enumerate(entries, start=1):
+            if index > MAX_FACTORY_DIRECTORY_ENTRIES:
+                return None
+            if entry.is_dir(follow_symlinks=False) and FACTORY_RUN_ID.fullmatch(
+                entry.name
+            ):
+                candidates.append(root / entry.name)
+    return sorted(candidates, key=lambda path: path.name)
+
+
+def _factory_run_matches(status: dict[str, Any], wanted: str) -> bool:
+    phase = status["phase"]
+    return (
+        wanted == "all"
+        or (wanted == "active" and phase not in {"decided", "failed"})
+        or (wanted == "terminal" and phase in {"decided", "failed"})
+        or (wanted == "failed" and phase == "failed")
+        or (wanted == "imported" and status["imported"])
+        or (wanted == "stale" and status["stale"])
+    )
+
+
+def _factory_filter_error(wanted: Any) -> str | None:
+    if wanted in ("all", "active", "terminal", "failed", "imported", "stale"):
+        return None
+    return "Invalid filter. Use all, active, terminal, failed, imported, or stale."
 
 
 def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
     root = ROOT / "runs"
-    wanted_filter = args.get("filter", "all")
-    if wanted_filter not in {
-        "all",
-        "active",
-        "terminal",
-        "failed",
-        "imported",
-        "stale",
-    }:
-        return _tool_error(
-            "Invalid filter. Use all, active, terminal, failed, imported, or stale."
-        )
+    wanted = args.get("filter", "all")
+    error = _factory_filter_error(wanted)
+    if error:
+        return _tool_error(error)
     if root.is_symlink():
         return _tool_error("Local run directory is unavailable.")
     if not root.exists():
@@ -791,20 +829,11 @@ def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
         return _tool_error("Local run directory is unavailable.")
     limit = args.get("limit", 10)
     try:
-        candidates = []
-        with os.scandir(root) as entries:
-            entry_count = 0
-            for entry in entries:
-                entry_count += 1
-                if entry_count > MAX_FACTORY_DIRECTORY_ENTRIES:
-                    return _tool_error(
-                        "Run directory exceeds the safe listing limit; refusing partial results."
-                    )
-                if entry.is_dir(follow_symlinks=False) and FACTORY_RUN_ID.fullmatch(
-                    entry.name
-                ):
-                    candidates.append(root / entry.name)
-        candidates.sort(key=lambda path: path.name)
+        candidates = _factory_run_directories(root)
+        if candidates is None:
+            return _tool_error(
+                "Run directory exceeds the safe listing limit; refusing partial results."
+            )
         statuses = []
         for run_dir in candidates:
             try:
@@ -821,19 +850,7 @@ def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
             reverse=True,
         )
         selected = [
-            status
-            for status in statuses
-            if wanted_filter == "all"
-            or (
-                wanted_filter == "active"
-                and status["phase"] not in {"decided", "failed"}
-            )
-            or (
-                wanted_filter == "terminal" and status["phase"] in {"decided", "failed"}
-            )
-            or (wanted_filter == "failed" and status["phase"] == "failed")
-            or (wanted_filter == "imported" and status["imported"])
-            or (wanted_filter == "stale" and status["stale"])
+            status for status in statuses if _factory_run_matches(status, wanted)
         ]
         return {"runs": selected[:limit], "truncated": len(selected) > limit}
     except OSError:

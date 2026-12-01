@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
@@ -412,320 +413,291 @@ def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> Non
     assert results[3]["isError"] is True
 
 
-def _check_factory_runs() -> None:
-    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-runs-") as directory:
+def _write_run_fixture(runs: Path, run_id: str, payload: dict[str, Any]) -> None:
+    directory = runs / run_id
+    directory.mkdir()
+    (directory / "run-status.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _seed_basic_factory_runs(runs: Path) -> None:
+    _write_run_fixture(
+        runs,
+        "fixture-active",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-active",
+            "revision": 2,
+            "phase": "training",
+            "updatedAt": "2099-01-01T00:00:00Z",
+            "lastTransition": {"source": "test", "command": "private command"},
+            "failure": None,
+            "imported": False,
+        },
+    )
+    (runs / "fixture-active" / "config.json").write_text(
+        '{"secret":"config must never be read or returned"}', encoding="utf-8"
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-failed",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-failed",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "2099-01-02T00:00:00Z",
+            "last_transition": {"source": "test", "command": "private command"},
+            "failure": {"code": "evaluation-failed", "summary": "private"},
+            "imported": True,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-stale-imported",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-stale-imported",
+            "revision": 1,
+            "phase": "training",
+            "updated_at": "2000-01-01T00:00:00Z",
+            "failure": None,
+            "imported": True,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-decided",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-decided",
+            "revision": 1,
+            "phase": "decided",
+            "updated_at": "2000-01-01T00:00:00Z",
+            "imported": False,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-unsafe-summary",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-unsafe-summary",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "2099-01-03T00:00:00Z",
+            "failure": {"code": "failed", "summary": "token leaked"},
+        },
+    )
+
+
+def _seed_invalid_factory_runs(root: Path, runs: Path) -> None:
+    _write_run_fixture(
+        runs,
+        "fixture-malformed-phase",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-malformed-phase",
+            "revision": 1,
+            "phase": [],
+            "updated_at": "2099-01-06T00:00:00Z",
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-boolean-schema",
+        {
+            "schemaVersion": True,
+            "runId": "fixture-boolean-schema",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-08T00:00:00Z",
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-boundary-time",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-boundary-time",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "9999-12-31T23:59:59-01:00",
+            "failure": {"code": "timestamp-invalid", "summary": "private text"},
+        },
+    )
+    nested = runs / "fixture-deeply-nested"
+    nested.mkdir()
+    (nested / "run-status.json").write_text(
+        '{"schema_version":1,"run_id":"fixture-deeply-nested","revision":1,'
+        '"phase":"training","updated_at":"2099-01-07T00:00:00Z","extra":'
+        + "[" * 1200
+        + "0"
+        + "]" * 1200
+        + "}",
+        encoding="utf-8",
+    )
+    outside = root / "outside"
+    outside.mkdir()
+    _write_run_fixture(
+        outside,
+        "fixture-link",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-link",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-04T00:00:00Z",
+        },
+    )
+    (runs / "fixture-link").symlink_to(
+        outside / "fixture-link", target_is_directory=True
+    )
+    _write_run_fixture(
+        outside,
+        "fixture-status-link",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-status-link",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-05T00:00:00Z",
+        },
+    )
+    (runs / "fixture-status-link").mkdir()
+    (runs / "fixture-status-link" / "run-status.json").symlink_to(
+        outside / "fixture-status-link" / "run-status.json"
+    )
+
+
+def _seed_factory_run_fixtures(root: Path) -> Path:
+    runs = root / "runs"
+    runs.mkdir()
+    _seed_basic_factory_runs(runs)
+    _seed_invalid_factory_runs(root, runs)
+    return runs
+
+
+def _factory_run_requests(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    calls = [
+        ("list_factory_runs", {}),
+        ("list_factory_runs", {"filter": "failed"}),
+        ("list_factory_runs", {"filter": "active"}),
+        ("list_factory_runs", {"filter": "terminal"}),
+        ("list_factory_runs", {"filter": "imported"}),
+        ("list_factory_runs", {"filter": "stale"}),
+        ("list_factory_runs", {"filter": "all"}),
+        ("list_factory_runs", {"filter": "all", "limit": 1}),
+        ("get_factory_run", {"run_id": "fixture-active"}),
+        ("get_factory_run", {"run_id": "../outside"}),
+        ("list_factory_runs", {"filter": ["invalid"]}),
+        ("get_factory_run", {"run_id": "fixture-link"}),
+        ("get_factory_run", {"run_id": "fixture-status-link"}),
+        ("get_factory_run", {"run_id": "fixture-malformed-phase"}),
+        ("get_factory_run", {"run_id": "fixture-boolean-schema"}),
+        ("get_factory_run", {"run_id": "fixture-boundary-time"}),
+        ("list_factory_runs", {"filter": "invalid"}),
+        ("get_factory_run", {"run_id": "fixture-unsafe-summary"}),
+        ("get_factory_run", {"run_id": "fixture-decided"}),
+    ]
+    return [
+        {
+            "jsonrpc": "2.0",
+            "id": index,
+            "method": "tools/call",
+            "_meta": meta,
+            "params": {"name": name, "arguments": arguments},
+        }
+        for index, (name, arguments) in enumerate(calls, start=1)
+    ]
+
+
+def _assert_factory_run_responses(responses: list[dict[str, Any]]) -> None:
+    listed = responses[0]["result"]["structuredContent"]
+    assert [item["run_id"] for item in listed["runs"]] == [
+        "fixture-unsafe-summary",
+        "fixture-failed",
+        "fixture-active",
+        "fixture-stale-imported",
+        "fixture-decided",
+    ]
+    assert listed["runs"][0]["failure"] == {"code": "failed"}
+    assert listed["runs"][1]["failure"] == {"code": "evaluation-failed"}
+    assert all("summary" not in item.get("failure", {}) for item in listed["runs"])
+    assert all("private command" not in json.dumps(item) for item in listed["runs"])
+    assert all("token leaked" not in json.dumps(item) for item in listed["runs"])
+    assert all("config" not in json.dumps(item) for item in listed["runs"])
+    assert (
+        responses[1]["result"]["structuredContent"]["runs"][0]["run_id"]
+        == "fixture-unsafe-summary"
+    )
+    assert [
+        item["run_id"] for item in responses[2]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-active", "fixture-stale-imported"]
+    assert [
+        item["run_id"] for item in responses[3]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-unsafe-summary", "fixture-failed", "fixture-decided"]
+    assert [
+        item["run_id"] for item in responses[4]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-failed", "fixture-stale-imported"]
+    assert [
+        item["run_id"] for item in responses[5]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-stale-imported"]
+    assert responses[5]["result"]["structuredContent"]["runs"][0]["stale"] is True
+    assert responses[6]["result"]["structuredContent"]["runs"] == listed["runs"]
+    assert responses[7]["result"]["structuredContent"] == {
+        "runs": [listed["runs"][0]],
+        "truncated": True,
+    }
+    assert responses[8]["result"]["structuredContent"]["run"]["revision"] == 2
+    assert all(response["result"]["isError"] for response in responses[9:17])
+    assert responses[17]["result"]["structuredContent"]["run"]["failure"] == {
+        "code": "failed"
+    }
+    assert "token leaked" not in json.dumps(responses[17])
+    assert responses[18]["result"]["structuredContent"]["run"]["stale"] is False
+
+
+def _check_run_limit(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix="posttrain-mcp-too-many-runs-"
+    ) as directory:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
         server.write_bytes(SERVER.read_bytes())
         runs = root / "runs"
         runs.mkdir()
-        active = runs / "fixture-active"
-        active.mkdir()
-        (active / "config.json").write_text(
-            '{"secret":"config must never be read or returned"}', encoding="utf-8"
-        )
-        (active / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schemaVersion": 1,
-                    "runId": "fixture-active",
-                    "revision": 2,
-                    "phase": "training",
-                    "updatedAt": "2099-01-01T00:00:00Z",
-                    "lastTransition": {"source": "test", "command": "private command"},
-                    "failure": None,
-                    "imported": False,
-                }
-            ),
-            encoding="utf-8",
-        )
-        failed = runs / "fixture-failed"
-        failed.mkdir()
-        (failed / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "run_id": "fixture-failed",
-                    "revision": 1,
-                    "phase": "failed",
-                    "updated_at": "2099-01-02T00:00:00Z",
-                    "last_transition": {"source": "test", "command": "private command"},
-                    "failure": {
-                        "code": "evaluation-failed",
-                        "summary": "Evaluation gate failed.",
-                    },
-                    "imported": True,
-                }
-            ),
-            encoding="utf-8",
-        )
-        stale = runs / "fixture-stale-imported"
-        stale.mkdir()
-        (stale / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "run_id": "fixture-stale-imported",
-                    "revision": 1,
-                    "phase": "training",
-                    "updated_at": "2000-01-01T00:00:00Z",
-                    "failure": None,
-                    "imported": True,
-                }
-            ),
-            encoding="utf-8",
-        )
-        escaped = root / "outside"
-        escaped.mkdir()
-        (escaped / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schemaVersion": 1,
-                    "runId": "fixture-link",
-                    "revision": 1,
-                    "phase": "training",
-                    "updatedAt": "2099-01-04T00:00:00Z",
-                }
-            ),
-            encoding="utf-8",
-        )
-        (escaped / "status-link.json").write_text(
-            json.dumps(
-                {
-                    "schemaVersion": 1,
-                    "runId": "fixture-status-link",
-                    "revision": 1,
-                    "phase": "training",
-                    "updatedAt": "2099-01-05T00:00:00Z",
-                }
-            ),
-            encoding="utf-8",
-        )
-        (runs / "fixture-link").symlink_to(escaped, target_is_directory=True)
-        (active / "other.json").write_text("PRIVATE FILE", encoding="utf-8")
-        unsafe = runs / "fixture-unsafe-summary"
-        unsafe.mkdir()
-        (unsafe / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "run_id": "fixture-unsafe-summary",
-                    "revision": 1,
-                    "phase": "failed",
-                    "updated_at": "2099-01-03T00:00:00Z",
-                    "failure": {"code": "failed", "summary": "token leaked"},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (runs / "fixture-status-link").mkdir()
-        (runs / "fixture-status-link" / "run-status.json").symlink_to(
-            escaped / "status-link.json"
-        )
-        malformed = runs / "fixture-malformed-phase"
-        malformed.mkdir()
-        (malformed / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "run_id": "fixture-malformed-phase",
-                    "revision": 1,
-                    "phase": [],
-                    "updated_at": "2099-01-06T00:00:00Z",
-                }
-            ),
-            encoding="utf-8",
-        )
-        boolean_schema = runs / "fixture-boolean-schema"
-        boolean_schema.mkdir()
-        (boolean_schema / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schemaVersion": True,
-                    "runId": "fixture-boolean-schema",
-                    "revision": 1,
-                    "phase": "training",
-                    "updatedAt": "2099-01-08T00:00:00Z",
-                }
-            ),
-            encoding="utf-8",
-        )
-        boundary_time = runs / "fixture-boundary-time"
-        boundary_time.mkdir()
-        (boundary_time / "run-status.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "run_id": "fixture-boundary-time",
-                    "revision": 1,
-                    "phase": "failed",
-                    "updated_at": "9999-12-31T23:59:59-01:00",
-                    "failure": {"code": "timestamp-invalid", "summary": "private text"},
-                }
-            ),
-            encoding="utf-8",
-        )
-        nested = runs / "fixture-deeply-nested"
-        nested.mkdir()
-        (nested / "run-status.json").write_text(
-            '{"schema_version":1,"run_id":"fixture-deeply-nested","revision":1,'
-            '"phase":"training","updated_at":"2099-01-07T00:00:00Z","extra":'
-            + "[" * 1200
-            + "0"
-            + "]" * 1200
-            + "}",
-            encoding="utf-8",
-        )
+        for index in range(501):
+            (runs / f"empty-{index:03d}").mkdir()
+        response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+        assert response["result"]["isError"] is True
 
-        meta = _modern_requests()[0]["_meta"]
-        calls = [
-            ("list_factory_runs", {}),
-            ("list_factory_runs", {"filter": "failed"}),
-            ("list_factory_runs", {"filter": "active"}),
-            ("list_factory_runs", {"filter": "terminal"}),
-            ("list_factory_runs", {"filter": "imported"}),
-            ("list_factory_runs", {"filter": "stale"}),
-            ("list_factory_runs", {"filter": "all"}),
-            ("list_factory_runs", {"filter": "all", "limit": 1}),
-            ("get_factory_run", {"run_id": "fixture-active"}),
-            ("get_factory_run", {"run_id": "../outside"}),
-            ("list_factory_runs", {"filter": "../../"}),
-            ("get_factory_run", {"run_id": "fixture-link"}),
-            ("get_factory_run", {"run_id": "fixture-status-link"}),
-            ("get_factory_run", {"run_id": "fixture-malformed-phase"}),
-            ("get_factory_run", {"run_id": "fixture-boolean-schema"}),
-            ("get_factory_run", {"run_id": "fixture-boundary-time"}),
-            ("list_factory_runs", {"filter": "invalid"}),
-            ("get_factory_run", {"run_id": "fixture-unsafe-summary"}),
-        ]
-        requests = [
-            {
-                "jsonrpc": "2.0",
-                "id": index,
-                "method": "tools/call",
-                "_meta": meta,
-                "params": {"name": name, "arguments": arguments},
-            }
-            for index, (name, arguments) in enumerate(calls, start=1)
-        ]
-        responses = _run_server(requests, server)
-        listed = responses[0]["result"]["structuredContent"]
-        assert [item["run_id"] for item in listed["runs"]] == [
-            "fixture-unsafe-summary",
-            "fixture-failed",
-            "fixture-active",
-            "fixture-stale-imported",
-        ]
-        assert listed["runs"][0]["failure"] == {"code": "failed"}
-        assert listed["runs"][1]["failure"] == {"code": "evaluation-failed"}
-        assert all("summary" not in item.get("failure", {}) for item in listed["runs"])
-        assert all(
-            "config" not in json.dumps(item)
-            and "private command" not in json.dumps(item)
-            and "token leaked" not in json.dumps(item)
-            for item in listed["runs"]
-        )
-        assert (
-            responses[1]["result"]["structuredContent"]["runs"][0]["run_id"]
-            == "fixture-unsafe-summary"
-        )
-        assert [
-            item["run_id"]
-            for item in responses[2]["result"]["structuredContent"]["runs"]
-        ] == [
-            "fixture-active",
-            "fixture-stale-imported",
-        ]
-        assert [
-            item["run_id"]
-            for item in responses[3]["result"]["structuredContent"]["runs"]
-        ] == [
-            "fixture-unsafe-summary",
-            "fixture-failed",
-        ]
-        assert [
-            item["run_id"]
-            for item in responses[4]["result"]["structuredContent"]["runs"]
-        ] == ["fixture-failed", "fixture-stale-imported"]
-        assert responses[5]["result"]["structuredContent"]["runs"][0]["stale"] is True
-        assert responses[6]["result"]["structuredContent"]["runs"] == listed["runs"]
-        assert responses[7]["result"]["structuredContent"] == {
-            "runs": [listed["runs"][0]],
-            "truncated": True,
+
+def _check_missing_run_directory(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-no-runs-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        response = _run_server(_factory_run_requests(meta)[:1], server)[0]
+        assert response["result"]["structuredContent"] == {
+            "runs": [],
+            "truncated": False,
         }
-        assert responses[8]["result"]["structuredContent"]["run"]["revision"] == 2
-        assert all(response["result"]["isError"] for response in responses[9:17])
-        assert responses[17]["result"]["structuredContent"]["run"]["failure"] == {
-            "code": "failed"
-        }
-        assert "token leaked" not in json.dumps(responses[17])
 
-        with tempfile.TemporaryDirectory(
-            prefix="posttrain-mcp-too-many-runs-"
-        ) as overflow:
-            overflow_root = Path(overflow)
-            overflow_server = overflow_root / "scripts/mcp/server.py"
-            overflow_server.parent.mkdir(parents=True)
-            overflow_server.write_bytes(SERVER.read_bytes())
-            overflow_runs = overflow_root / "runs"
-            overflow_runs.mkdir()
-            for index in range(501):
-                (overflow_runs / f"empty-{index:03d}").mkdir()
-            too_many = _run_server(
-                [
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "_meta": meta,
-                        "params": {"name": "list_factory_runs", "arguments": {}},
-                    }
-                ],
-                overflow_server,
-            )[0]
-            assert too_many["result"]["isError"] is True
 
-        with tempfile.TemporaryDirectory(prefix="posttrain-mcp-no-runs-") as missing:
-            missing_root = Path(missing)
-            missing_server = missing_root / "scripts/mcp/server.py"
-            missing_server.parent.mkdir(parents=True)
-            missing_server.write_bytes(SERVER.read_bytes())
-            missing_runs = _run_server(
-                [
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "_meta": meta,
-                        "params": {
-                            "name": "list_factory_runs",
-                            "arguments": {"filter": "all"},
-                        },
-                    }
-                ],
-                missing_server,
-            )[0]
-            assert missing_runs["result"]["structuredContent"] == {
-                "runs": [],
-                "truncated": False,
-            }
-            invalid_filter = _run_server(
-                [
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "_meta": meta,
-                        "params": {
-                            "name": "list_factory_runs",
-                            "arguments": {"filter": "invalid"},
-                        },
-                    }
-                ],
-                missing_server,
-            )[0]
-            assert invalid_filter["result"]["isError"] is True
+def _check_factory_runs() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-runs-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        _seed_factory_run_fixtures(root)
+        responses = _run_server(_factory_run_requests(meta), server)
+        _assert_factory_run_responses(responses)
+    _check_run_limit(meta)
+    _check_missing_run_directory(meta)
 
 
 def main() -> int:
