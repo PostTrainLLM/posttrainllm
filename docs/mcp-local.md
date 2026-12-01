@@ -4,8 +4,8 @@ PostTrainLLM exposes a small read-only Model Context Protocol server for agent
 clients. It uses the [2026-07-28 stateless protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 with fallback support for the [2025-11-25 initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
 It reads the tracked recipe registry, learning-path registry, and public
-experiment archive in `docs/attempts.json`. It also accepts explicit
-caller-supplied training-log JSONL for bounded numeric summaries.
+experiment archive in `docs/attempts.json`. It also summarizes numeric metrics
+from training-log JSONL supplied in the tool call.
 
 Start it from a local client using the repository's Python 3 interpreter:
 
@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. Its twelve tools cover:
+The server uses MCP's stdio JSON-RPC transport and advertises twelve tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -62,6 +62,18 @@ bounded numeric series for loss, learning rate, validation loss, step rate, and
 spike steps. It does not read a path, return log text, upload the payload, or
 start or control training.
 
+To use the Runs hub lifecycle view, add `--local-factory-status` to the local
+client's arguments after the server path. This enables `list_factory_runs`
+and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
+`run-status.json` metadata and return phase, revision, timestamp, stale status,
+and a machine-readable failure code when present. Free-text failure summaries
+are withheld. They never read run configs,
+logs, evaluation data, prompts, outputs, checkpoints, or advisory pointers, and
+they cannot mutate or resume a run. `list_factory_runs` accepts an optional
+`filter` (`all`, `active`, `terminal`, `failed`, `imported`, or `stale`) and a
+limit up to 25. It refuses to return partial results when the run directory
+contains more than 500 entries.
+
 Run `python3 scripts/mcp/smoke.py` and
-`node --test scripts/mcp/stdio-client.test.mjs` to check both protocol versions,
-synthetic log summaries, and public-revision evidence.
+`node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
+synthetic log summaries, and evidence from the public revision.

@@ -6,9 +6,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
+FACTORY_OPT_IN = "--local-factory-status"
 
 
 def _modern_requests() -> list[dict[str, object]]:
@@ -91,11 +93,11 @@ def _modern_requests() -> list[dict[str, object]]:
 
 
 def _run_server(
-    requests: list[dict[str, object]], server: Path = SERVER
+    requests: list[dict[str, object]], server: Path = SERVER, *server_args: str
 ) -> list[dict[str, object]]:
     payload = "".join(json.dumps(request) + "\n" for request in requests)
     proc = subprocess.run(
-        [sys.executable, str(server)],
+        [sys.executable, str(server), *server_args],
         input=payload,
         text=True,
         capture_output=True,
@@ -517,10 +519,417 @@ def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> Non
     assert results[3]["isError"] is True
 
 
+def _write_run_fixture(runs: Path, run_id: str, payload: dict[str, Any]) -> None:
+    directory = runs / run_id
+    directory.mkdir()
+    (directory / "run-status.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _seed_basic_factory_runs(runs: Path) -> None:
+    _write_run_fixture(
+        runs,
+        "fixture-active",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-active",
+            "revision": 2,
+            "phase": "training",
+            "updatedAt": "2099-01-01T00:00:00Z",
+            "lastTransition": {"source": "test", "command": "private command"},
+            "failure": None,
+            "imported": False,
+        },
+    )
+    (runs / "fixture-active" / "config.json").write_text(
+        '{"secret":"config must never be read or returned"}', encoding="utf-8"
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-failed",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-failed",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "2099-01-02T00:00:00Z",
+            "last_transition": {"source": "test", "command": "private command"},
+            "failure": {"code": "evaluation-failed", "summary": "private"},
+            "imported": True,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-stale-imported",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-stale-imported",
+            "revision": 1,
+            "phase": "training",
+            "updated_at": "2000-01-01T00:00:00Z",
+            "failure": None,
+            "imported": True,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-decided",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-decided",
+            "revision": 1,
+            "phase": "decided",
+            "updated_at": "2000-01-01T00:00:00Z",
+            "imported": False,
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-unsafe-summary",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-unsafe-summary",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "2099-01-03T00:00:00Z",
+            "failure": {"code": "failed", "summary": "token leaked"},
+        },
+    )
+
+
+def _seed_invalid_factory_runs(root: Path, runs: Path) -> None:
+    _write_run_fixture(
+        runs,
+        "fixture-malformed-phase",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-malformed-phase",
+            "revision": 1,
+            "phase": [],
+            "updated_at": "2099-01-06T00:00:00Z",
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-boolean-schema",
+        {
+            "schemaVersion": True,
+            "runId": "fixture-boolean-schema",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-08T00:00:00Z",
+        },
+    )
+    _write_run_fixture(
+        runs,
+        "fixture-boundary-time",
+        {
+            "schema_version": 1,
+            "run_id": "fixture-boundary-time",
+            "revision": 1,
+            "phase": "failed",
+            "updated_at": "9999-12-31T23:59:59-01:00",
+            "failure": {"code": "timestamp-invalid", "summary": "private text"},
+        },
+    )
+    nested = runs / "fixture-deeply-nested"
+    nested.mkdir()
+    (nested / "run-status.json").write_text(
+        '{"schema_version":1,"run_id":"fixture-deeply-nested","revision":1,'
+        '"phase":"training","updated_at":"2099-01-07T00:00:00Z","extra":'
+        + "[" * 1200
+        + "0"
+        + "]" * 1200
+        + "}",
+        encoding="utf-8",
+    )
+    outside = root / "outside"
+    outside.mkdir()
+    _write_run_fixture(
+        outside,
+        "fixture-link",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-link",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-04T00:00:00Z",
+        },
+    )
+    (runs / "fixture-link").symlink_to(
+        outside / "fixture-link", target_is_directory=True
+    )
+    _write_run_fixture(
+        outside,
+        "fixture-status-link",
+        {
+            "schemaVersion": 1,
+            "runId": "fixture-status-link",
+            "revision": 1,
+            "phase": "training",
+            "updatedAt": "2099-01-05T00:00:00Z",
+        },
+    )
+    (runs / "fixture-status-link").mkdir()
+    (runs / "fixture-status-link" / "run-status.json").symlink_to(
+        outside / "fixture-status-link" / "run-status.json"
+    )
+
+
+def _seed_factory_run_fixtures(root: Path) -> Path:
+    runs = root / "runs"
+    runs.mkdir()
+    _seed_basic_factory_runs(runs)
+    _seed_invalid_factory_runs(root, runs)
+    return runs
+
+
+def _factory_run_requests(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    calls = [
+        ("list_factory_runs", {}),
+        ("list_factory_runs", {"filter": "failed"}),
+        ("list_factory_runs", {"filter": "active"}),
+        ("list_factory_runs", {"filter": "terminal"}),
+        ("list_factory_runs", {"filter": "imported"}),
+        ("list_factory_runs", {"filter": "stale"}),
+        ("list_factory_runs", {"filter": "all"}),
+        ("list_factory_runs", {"filter": "all", "limit": 1}),
+        ("get_factory_run", {"run_id": "fixture-active"}),
+        ("get_factory_run", {"run_id": "../outside"}),
+        ("list_factory_runs", {"filter": ["invalid"]}),
+        ("get_factory_run", {"run_id": "fixture-link"}),
+        ("get_factory_run", {"run_id": "fixture-status-link"}),
+        ("get_factory_run", {"run_id": "fixture-malformed-phase"}),
+        ("get_factory_run", {"run_id": "fixture-boolean-schema"}),
+        ("get_factory_run", {"run_id": "fixture-boundary-time"}),
+        ("list_factory_runs", {"filter": "invalid"}),
+        ("get_factory_run", {"run_id": "fixture-unsafe-summary"}),
+        ("get_factory_run", {"run_id": "fixture-decided"}),
+        ("list_factory_runs", {"limit": 5}),
+        ("list_factory_runs", {"limit": 0}),
+        ("list_factory_runs", {"limit": -1}),
+        ("list_factory_runs", {"limit": 26}),
+        ("list_factory_runs", {"limit": True}),
+        ("list_factory_runs", {"limit": "10"}),
+        ("get_factory_run", {}),
+        ("get_factory_run", {"run_id": []}),
+        ("get_factory_run", {"run_id": 1}),
+        ("get_factory_run", {"run_id": "fixture-deeply-nested"}),
+    ]
+    return [
+        {
+            "jsonrpc": "2.0",
+            "id": index,
+            "method": "tools/call",
+            "_meta": meta,
+            "params": {"name": name, "arguments": arguments},
+        }
+        for index, (name, arguments) in enumerate(calls, start=1)
+    ]
+
+
+def _assert_factory_run_responses(responses: list[dict[str, Any]]) -> None:
+    listed = responses[0]["result"]["structuredContent"]
+    assert [item["run_id"] for item in listed["runs"]] == [
+        "fixture-unsafe-summary",
+        "fixture-failed",
+        "fixture-active",
+        "fixture-stale-imported",
+        "fixture-decided",
+    ]
+    assert listed["runs"][0]["failure"] == {"code": "failed"}
+    assert listed["runs"][1]["failure"] == {"code": "evaluation-failed"}
+    assert all("summary" not in item.get("failure", {}) for item in listed["runs"])
+    assert all("private command" not in json.dumps(item) for item in listed["runs"])
+    assert all("token leaked" not in json.dumps(item) for item in listed["runs"])
+    assert all("config" not in json.dumps(item) for item in listed["runs"])
+    assert (
+        responses[1]["result"]["structuredContent"]["runs"][0]["run_id"]
+        == "fixture-unsafe-summary"
+    )
+    assert [
+        item["run_id"] for item in responses[2]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-active", "fixture-stale-imported"]
+    assert [
+        item["run_id"] for item in responses[3]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-unsafe-summary", "fixture-failed", "fixture-decided"]
+    assert [
+        item["run_id"] for item in responses[4]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-failed", "fixture-stale-imported"]
+    assert [
+        item["run_id"] for item in responses[5]["result"]["structuredContent"]["runs"]
+    ] == ["fixture-stale-imported"]
+    assert responses[5]["result"]["structuredContent"]["runs"][0]["stale"] is True
+    assert responses[6]["result"]["structuredContent"]["runs"] == listed["runs"]
+    assert responses[7]["result"]["structuredContent"] == {
+        "runs": [listed["runs"][0]],
+        "truncated": True,
+    }
+    assert responses[8]["result"]["structuredContent"]["run"]["revision"] == 2
+    assert all(response["result"]["isError"] for response in responses[9:17])
+    assert responses[17]["result"]["structuredContent"]["run"]["failure"] == {
+        "code": "failed"
+    }
+    assert "token leaked" not in json.dumps(responses[17])
+    assert responses[18]["result"]["structuredContent"]["run"]["stale"] is False
+    assert responses[19]["result"]["structuredContent"]["truncated"] is False
+    assert len(responses[19]["result"]["structuredContent"]["runs"]) == 5
+    assert all(response["result"]["isError"] for response in responses[20:29])
+
+
+def _check_run_limit(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix="posttrain-mcp-too-many-runs-"
+    ) as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        runs = root / "runs"
+        runs.mkdir()
+        for index in range(501):
+            (runs / f"empty-{index:03d}").mkdir()
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
+            0
+        ]
+        assert response["result"]["isError"] is True
+
+
+def _check_missing_run_directory(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-no-runs-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
+            0
+        ]
+        assert response["result"]["structuredContent"] == {
+            "runs": [],
+            "truncated": False,
+        }
+
+
+def _write_fixture_server(root: Path) -> Path:
+    server = root / "scripts/mcp/server.py"
+    server.parent.mkdir(parents=True)
+    server.write_bytes(SERVER.read_bytes())
+    return server
+
+
+def _check_unusable_run_directories(meta: dict[str, Any]) -> None:
+    for kind in ("symlink", "file"):
+        with tempfile.TemporaryDirectory(prefix="posttrain-mcp-bad-runs-") as directory:
+            root = Path(directory)
+            server = _write_fixture_server(root)
+            runs = root / "runs"
+            if kind == "symlink":
+                outside = root / "outside"
+                outside.mkdir()
+                runs.symlink_to(outside, target_is_directory=True)
+            else:
+                runs.write_text("not a directory", encoding="utf-8")
+            response = _run_server(
+                _factory_run_requests(meta)[:1], server, FACTORY_OPT_IN
+            )[0]
+            assert response["result"]["isError"] is True
+
+
+def _check_invalid_status_files(meta: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix="posttrain-mcp-invalid-status-"
+    ) as directory:
+        root = Path(directory)
+        server = _write_fixture_server(root)
+        runs = root / "runs"
+        runs.mkdir()
+        oversized = runs / "fixture-oversized"
+        oversized.mkdir()
+        (oversized / "run-status.json").write_text(" " * 16_385, encoding="utf-8")
+        directory_status = runs / "fixture-directory-status"
+        directory_status.mkdir()
+        (directory_status / "run-status.json").mkdir()
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "_meta": meta,
+                "params": {
+                    "name": "get_factory_run",
+                    "arguments": {"run_id": run_id},
+                },
+            }
+            for index, run_id in enumerate(
+                ("fixture-oversized", "fixture-directory-status"), start=1
+            )
+        ]
+        responses = _run_server(requests, server, FACTORY_OPT_IN)
+        assert all(response["result"]["isError"] for response in responses)
+
+
+def _check_factory_runs() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-runs-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        _seed_factory_run_fixtures(root)
+        requests = _factory_run_requests(meta)
+        list_request = {**_modern_requests()[1], "id": 100}
+        factory_tools = {"list_factory_runs", "get_factory_run"}
+        disabled = _run_server([list_request, requests[0], requests[8]], server)
+        disabled_tools = {tool["name"] for tool in disabled[0]["result"]["tools"]}
+        assert disabled_tools.isdisjoint(factory_tools)
+        for response in disabled[1:]:
+            assert response["result"]["isError"] is True
+            assert response["result"]["content"] == [
+                {"type": "text", "text": "Unknown tool."}
+            ]
+        enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
+        enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
+        assert enabled_tools == disabled_tools | factory_tools
+        assert len(enabled_tools) == 14
+        _assert_factory_run_responses(enabled[1:])
+
+        legacy_requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-11-25"},
+            },
+            {"jsonrpc": "2.0", "id": 101, "method": "tools/list"},
+            {
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": requests[8]["params"],
+            },
+        ]
+        legacy_disabled = _run_server(legacy_requests, server)
+        assert len(legacy_disabled[1]["result"]["tools"]) == 12
+        assert legacy_disabled[2]["result"]["isError"] is True
+        legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
+        assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
+        assert {
+            tool["name"] for tool in legacy_enabled[1]["result"]["tools"]
+        } == enabled_tools
+        assert (
+            legacy_enabled[2]["result"]["structuredContent"]["run"]["run_id"]
+            == "fixture-active"
+        )
+    _check_run_limit(meta)
+    _check_missing_run_directory(meta)
+    _check_unusable_run_directories(meta)
+    _check_invalid_status_files(meta)
+
+
 def main() -> int:
     _check_modern()
     _check_training_log_tool()
     _check_legacy()
+    _check_factory_runs()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"
