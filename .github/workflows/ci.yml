@@ -57,6 +57,9 @@ jobs:
       - name: Verify local MCP discovery and experiment archive
         run: python3 scripts/mcp/smoke.py
 
+      - name: Verify local MCP stdio client
+        run: node --test scripts/mcp/stdio-client.test.mjs
+
       - name: Test manual deploy CI lookup
         run: node --test scripts/release/manual-deploy.test.mjs
 
