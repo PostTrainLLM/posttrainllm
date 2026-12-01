@@ -130,6 +130,7 @@ def _check_modern() -> None:
         "browse_learning_artifacts",
         "browse_benchmarks",
         "browse_gallery_leaderboard",
+        "browse_report_cards",
         "summarize_training_log",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
@@ -283,7 +284,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 12
+    assert len(legacy_responses[1]["result"]["tools"]) == 13
     assert (
         legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
         == "completed"
@@ -303,6 +304,21 @@ def _seed_dossier_catalogs(root: Path) -> None:
     (root / benchmark_data).mkdir(parents=True)
     for path in (ROOT / benchmark_data).glob("*.json"):
         (root / benchmark_data / path.name).write_bytes(path.read_bytes())
+    report_cards = Path("browser/public/report-cards")
+    (root / report_cards).mkdir(parents=True)
+    for path in (ROOT / report_cards).iterdir():
+        (root / report_cards / path.name).write_bytes(path.read_bytes())
+    (root / report_cards / "unpaired.json").write_text("{}", encoding="utf-8")
+
+
+def _replace_unpublished_evidence(root: Path) -> None:
+    docs = root / "docs"
+    (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
+    (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
+    report_cards = root / "browser/public/report-cards"
+    (report_cards / "qwen06-sql-routed-v1.json").write_text(
+        '{"title":"Unpublished replacement"}', encoding="utf-8"
+    )
 
 
 def _check_evidence_snapshot() -> None:
@@ -355,9 +371,7 @@ def _check_evidence_snapshot() -> None:
         git("commit", "-m", "Public snapshot")
         revision = git("rev-parse", "HEAD")
         git("update-ref", "refs/remotes/origin/main", revision)
-        source.write_text("Unpublished local commit", encoding="utf-8")
-        studies = docs / "studies/registry.json"
-        studies.write_text('{"studies":[]}', encoding="utf-8")
+        _replace_unpublished_evidence(root)
         git("commit", "-am", "Unpublished replacement")
         git("replace", revision, "HEAD")
 
@@ -405,6 +419,7 @@ def _check_evidence_snapshot() -> None:
         _check_dossiers(server, revision, meta)
         _check_benchmarks(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
+        _check_report_cards(server, revision, meta)
 
 
 def _call_snapshot_tools(
@@ -517,6 +532,38 @@ def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> Non
     assert [entry["rank"] for entry in perplexity["entries"]] == list(range(1, 7))
     assert any(entry["score"] == 0 for entry in accuracy["entries"])
     assert results[3]["isError"] is True
+
+
+def _check_report_cards(server: Path, revision: str, meta: object) -> None:
+    slug = "qwen06-sql-routed-v1"
+    results = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [
+                ("browse_report_cards", {"limit": 1}),
+                ("browse_report_cards", {"offset": 1}),
+                ("browse_report_cards", {"slug": slug}),
+                ("browse_report_cards", {"slug": "../unpublished"}),
+                ("browse_report_cards", {"slug": "unpaired"}),
+            ],
+        )
+    ]
+    first, rest, detail = (result["structuredContent"] for result in results[:3])
+    assert first["revision"] == rest["revision"] == detail["revision"] == revision
+    assert first["total"] == 3 and first["next_offset"] == 1
+    assert len(rest["cards"]) == 2 and rest["next_offset"] is None
+    card = detail["card"]
+    path = f"browser/public/report-cards/{slug}.json"
+    assert first["cards"] == [
+        {key: value for key, value in card.items() if key != "report"}
+    ]
+    assert card["source"].endswith(f"/blob/{revision}/{path}")
+    assert card["public_url"] == f"https://posttrainllm.com/report-cards/{slug}"
+    assert card["outcome_label"] == "report-only" and card["verified"] is False
+    assert card["report"] == json.loads((ROOT / path).read_text(encoding="utf-8"))
+    assert all(result["isError"] for result in results[3:])
 
 
 def _write_run_fixture(runs: Path, run_id: str, payload: dict[str, Any]) -> None:
@@ -889,7 +936,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 14
+        assert len(enabled_tools) == 15
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -908,7 +955,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 12
+        assert len(legacy_disabled[1]["result"]["tools"]) == 13
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
