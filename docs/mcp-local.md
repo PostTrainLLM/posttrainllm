@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises twelve tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises thirteen tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -29,6 +29,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises twelve tools by de
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
 - `browse_gallery_leaderboard`
+- `browse_report_cards`
 - `summarize_training_log`
 
 Experiment search supports keyword, family, status, and pagination. Each
@@ -56,6 +57,9 @@ gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
 parameter counts, and training metadata. The response includes the export
 timestamp and a source pinned to the cached public revision.
 
+`browse_report_cards` lists and reads the published fine-tuning report cards,
+including the recorded decisions and source links.
+
 `summarize_training_log` accepts a caller-supplied JSONL string in the existing
 `TrainLog` schema. It returns fixed status and provenance, event counts, and
 bounded numeric series for loss, learning rate, validation loss, step rate, and
@@ -73,6 +77,12 @@ they cannot mutate or resume a run. `list_factory_runs` accepts an optional
 `filter` (`all`, `active`, `terminal`, `failed`, `imported`, or `stale`) and a
 limit up to 25. It refuses to return partial results when the run directory
 contains more than 500 entries.
+
+Add `--local-factory-scorecards` to enable `get_factory_run_scorecard` for an
+exact local run ID. It exposes numeric scores, pass flags, latency, peak memory,
+throughput and the recorded decision when available. The score difference is
+reported only when both receipts declare the same suite. The tool leaves
+training inputs, commands, logs, notes and evidence paths private.
 
 Run `python3 scripts/mcp/smoke.py` and
 `node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
