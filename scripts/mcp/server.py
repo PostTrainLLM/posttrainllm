@@ -7,8 +7,11 @@ Uses tracked recipes, learning paths, experiment evidence, and public dossiers.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -35,6 +38,14 @@ GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
+MAX_FACTORY_RUNS = 25
+MAX_FACTORY_STATUS_BYTES = 16_384
+FACTORY_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+PRIVATE_FAILURE_MARKERS = (
+    "prompt", "completion", "gold", "prediction", "trajectory", "raw_log",
+    "checkpoint", "weights", "optimizer", "api_key", "secret", "password",
+    "credential", "dataset_content", "output_text", "token",
+)
 EVIDENCE_PAGE = {
     "offset": {
         "type": "integer",
@@ -218,6 +229,38 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"benchmark_id": {"type": "string", "maxLength": 100}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_factory_runs",
+        "description": (
+            "List lifecycle-managed runs from the fixed local runs/ directory. "
+            "Reads only bounded run-status.json metadata; it never starts or resumes work."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "maxLength": 16},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_FACTORY_RUNS,
+                    "default": 10,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_factory_run",
+        "description": "Read sanitized lifecycle status for one run ID returned by list_factory_runs.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string", "maxLength": 100}},
+            "required": ["run_id"],
             "additionalProperties": False,
         },
     },
@@ -582,6 +625,186 @@ def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _field(value: dict[str, Any], snake: str, camel: str | None = None) -> Any:
+    return value.get(snake, value.get(camel or snake))
+
+
+def _factory_status(run_dir: Path) -> dict[str, Any]:
+    """Read and project only bounded lifecycle metadata; do not touch other run files."""
+    root = ROOT / "runs"
+    if run_dir.parent != root or not FACTORY_RUN_ID.fullmatch(run_dir.name):
+        raise ValueError("Run directory is unavailable")
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    root_fd = os.open(root, directory_flags)
+    try:
+        run_fd = os.open(run_dir.name, directory_flags, dir_fd=root_fd)
+        try:
+            fd = os.open(
+                "run-status.json",
+                os.O_RDONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=run_fd,
+            )
+            try:
+                metadata = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_size > MAX_FACTORY_STATUS_BYTES
+                ):
+                    raise ValueError("Run status is unavailable")
+                chunks = []
+                remaining = MAX_FACTORY_STATUS_BYTES + 1
+                while remaining:
+                    chunk = os.read(fd, min(remaining, 4096))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                raw = b"".join(chunks)
+                if len(raw) > MAX_FACTORY_STATUS_BYTES:
+                    raise ValueError("Run status is unavailable")
+                source = json.loads(raw)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(run_fd)
+    finally:
+        os.close(root_fd)
+    if not isinstance(source, dict):
+        raise ValueError("Run status is unavailable")
+
+    run_id = _field(source, "run_id", "runId")
+    revision = _field(source, "revision")
+    phase = _field(source, "phase")
+    updated_at = _field(source, "updated_at", "updatedAt")
+    schema = _field(source, "schema_version", "schemaVersion")
+    phases = {
+        "created",
+        "data-ready",
+        "training",
+        "trained",
+        "evaluating",
+        "evaluated",
+        "packaging",
+        "packaged",
+        "reporting",
+        "decided",
+        "failed",
+    }
+    if (
+        schema != 1
+        or run_id != run_dir.name
+        or not isinstance(run_id, str)
+        or not FACTORY_RUN_ID.fullmatch(run_id)
+        or type(revision) is not int
+        or revision < 1
+        or phase not in phases
+        or not isinstance(updated_at, str)
+        or len(updated_at) > 40
+    ):
+        raise ValueError("Run status is unavailable")
+    try:
+        parsed = dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError("Run status is unavailable") from exc
+
+    stale = phase not in {"decided", "failed"} and (
+        dt.datetime.now(dt.timezone.utc) - parsed.astimezone(dt.timezone.utc)
+    ).total_seconds() > 24 * 60 * 60
+    result: dict[str, Any] = {
+        "run_id": run_id,
+        "revision": revision,
+        "phase": phase,
+        "updated_at": updated_at,
+        "stale": stale,
+        "imported": _field(source, "imported") is True,
+    }
+    failure = _field(source, "failure")
+    if phase == "failed":
+        if not isinstance(failure, dict):
+            raise ValueError("Run status is unavailable")
+        code = _field(failure, "code")
+        summary = _field(failure, "summary")
+        if (
+            not isinstance(code, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", code)
+            or not isinstance(summary, str)
+            or not summary
+            or len(summary) > 240
+            or "\n" in summary
+            or "\r" in summary
+            or any(marker in summary.lower() for marker in PRIVATE_FAILURE_MARKERS)
+        ):
+            raise ValueError("Run status is unavailable")
+        result["failure"] = {"code": code, "summary": summary}
+    return result
+
+
+def _list_factory_runs(args: dict[str, Any]) -> dict[str, Any]:
+    root = ROOT / "runs"
+    if root.is_symlink() or not root.is_dir():
+        return {"runs": [], "truncated": False}
+    wanted_filter = args.get("filter", "all")
+    if wanted_filter not in {"all", "active", "terminal", "failed", "imported", "stale"}:
+        return _tool_error("Invalid filter. Use all, active, terminal, failed, imported, or stale.")
+    limit = args.get("limit", 10)
+    try:
+        candidates = []
+        with os.scandir(root) as entries:
+            scanned = 0
+            for entry in entries:
+                if scanned >= 500:
+                    break
+                scanned += 1
+                if entry.is_dir(follow_symlinks=False) and FACTORY_RUN_ID.fullmatch(entry.name):
+                    candidates.append(root / entry.name)
+        candidates.sort(key=lambda path: path.name)
+        statuses = []
+        for run_dir in candidates:
+            try:
+                statuses.append(_factory_status(run_dir))
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+        statuses.sort(
+            key=lambda status: (
+                dt.datetime.fromisoformat(
+                    status["updated_at"].replace("Z", "+00:00")
+                ).astimezone(dt.timezone.utc),
+                status["run_id"],
+            ),
+            reverse=True,
+        )
+        selected = [
+            status for status in statuses
+            if wanted_filter == "all"
+            or (wanted_filter == "active" and status["phase"] not in {"decided", "failed"})
+            or (wanted_filter == "terminal" and status["phase"] in {"decided", "failed"})
+            or (wanted_filter == "failed" and status["phase"] == "failed")
+            or (wanted_filter == "imported" and status["imported"])
+            or (wanted_filter == "stale" and status["stale"])
+        ]
+        return {"runs": selected[:limit], "truncated": len(selected) > limit or scanned >= 500}
+    except OSError:
+        return _tool_error("Local run status is unavailable.")
+
+
+def _get_factory_run(args: dict[str, Any]) -> dict[str, Any]:
+    run_id = args["run_id"]
+    if not FACTORY_RUN_ID.fullmatch(run_id):
+        return _tool_error("Invalid run_id.")
+    try:
+        return {"run": _factory_status(ROOT / "runs" / run_id)}
+    except (OSError, ValueError, json.JSONDecodeError):
+        return _tool_error("Run status not found or invalid.")
+
+
 def _excerpt(text: str, args: dict[str, Any]) -> dict[str, Any]:
     offset = args.get("offset", 0)
     end = min(len(text), offset + args.get("limit", 4000))
@@ -639,6 +862,8 @@ TOOL_HANDLERS = {
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
+    "list_factory_runs": _list_factory_runs,
+    "get_factory_run": _get_factory_run,
 }
 
 

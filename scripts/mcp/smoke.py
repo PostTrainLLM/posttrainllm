@@ -128,6 +128,8 @@ def _check_modern() -> None:
         "browse_learning_artifacts",
         "browse_benchmarks",
         "browse_gallery_leaderboard",
+        "list_factory_runs",
+        "get_factory_run",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -178,7 +180,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 11
+    assert len(legacy_responses[1]["result"]["tools"]) == 13
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
@@ -410,9 +412,98 @@ def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> Non
     assert results[3]["isError"] is True
 
 
+def _check_factory_runs() -> None:
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-runs-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+        runs = root / "runs"
+        runs.mkdir()
+        active = runs / "fixture-active"
+        active.mkdir()
+        (active / "config.json").write_text(
+            '{"secret":"config must never be read or returned"}', encoding="utf-8"
+        )
+        (active / "run-status.json").write_text(
+            json.dumps({
+                "schemaVersion": 1,
+                "runId": "fixture-active",
+                "revision": 2,
+                "phase": "training",
+                "updatedAt": "2099-01-01T00:00:00Z",
+                "lastTransition": {"source": "test", "command": "private command"},
+                "failure": None,
+                "imported": False,
+            }), encoding="utf-8"
+        )
+        failed = runs / "fixture-failed"
+        failed.mkdir()
+        (failed / "run-status.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "run_id": "fixture-failed",
+                "revision": 1,
+                "phase": "failed",
+                "updated_at": "2099-01-02T00:00:00Z",
+                "last_transition": {"source": "test", "command": "private command"},
+                "failure": {"code": "evaluation-failed", "summary": "Evaluation gate failed."},
+                "imported": True,
+            }), encoding="utf-8"
+        )
+        escaped = root / "outside"
+        escaped.mkdir()
+        (escaped / "run-status.json").write_text(
+            (active / "run-status.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (runs / "fixture-link").symlink_to(escaped, target_is_directory=True)
+        (active / "other.json").write_text("PRIVATE FILE", encoding="utf-8")
+        unsafe = runs / "fixture-unsafe-summary"
+        unsafe.mkdir()
+        (unsafe / "run-status.json").write_text(
+            json.dumps({
+                "schema_version": 1, "run_id": "fixture-unsafe-summary", "revision": 1,
+                "phase": "failed", "updated_at": "2099-01-03T00:00:00Z",
+                "failure": {"code": "failed", "summary": "token leaked"},
+            }), encoding="utf-8"
+        )
+        (runs / "fixture-status-link").mkdir()
+        (runs / "fixture-status-link" / "run-status.json").symlink_to(
+            escaped / "run-status.json"
+        )
+
+        meta = _modern_requests()[0]["_meta"]
+        calls = [
+            ("list_factory_runs", {}),
+            ("list_factory_runs", {"filter": "failed"}),
+            ("get_factory_run", {"run_id": "fixture-active"}),
+            ("get_factory_run", {"run_id": "../outside"}),
+            ("list_factory_runs", {"filter": "../../"}),
+        ]
+        requests = [
+            {
+                "jsonrpc": "2.0", "id": index, "method": "tools/call", "_meta": meta,
+                "params": {"name": name, "arguments": arguments},
+            }
+            for index, (name, arguments) in enumerate(calls, start=1)
+        ]
+        responses = _run_server(requests, server)
+        listed = responses[0]["result"]["structuredContent"]
+        assert [item["run_id"] for item in listed["runs"]] == ["fixture-failed", "fixture-active"]
+        assert listed["runs"][0]["failure"] == {
+            "code": "evaluation-failed", "summary": "Evaluation gate failed."
+        }
+        assert all("config" not in json.dumps(item) and "private command" not in json.dumps(item) for item in listed["runs"])
+        assert responses[1]["result"]["structuredContent"]["runs"][0]["run_id"] == "fixture-failed"
+        assert responses[2]["result"]["structuredContent"]["run"]["revision"] == 2
+        assert responses[3]["result"]["isError"] is True
+        assert responses[4]["result"]["isError"] is True
+
+
 def main() -> int:
     _check_modern()
     _check_legacy()
+    _check_factory_runs()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"
