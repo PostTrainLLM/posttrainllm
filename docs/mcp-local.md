@@ -19,7 +19,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport. Its eleven tools cover:
+The server uses MCP's stdio JSON-RPC transport. Its eleven public-data tools cover:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -53,6 +53,18 @@ another page, and use the pinned `source` link to verify the exact evidence.
 gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
 parameter counts, and training metadata. The response includes the export
 timestamp and a source pinned to the cached public revision.
+
+To use the Runs hub lifecycle view, add `--local-factory-status` to the local
+client's arguments after the server path. This enables `list_factory_runs`
+and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
+`run-status.json` metadata and return phase, revision, timestamp, stale status,
+and a machine-readable failure code when present. Free-text failure summaries
+are withheld. They never read run configs,
+logs, evaluation data, prompts, outputs, checkpoints, or advisory pointers, and
+they cannot mutate or resume a run. `list_factory_runs` accepts an optional
+`filter` (`all`, `active`, `terminal`, `failed`, `imported`, or `stale`) and a
+limit up to 25. It refuses to return partial results when the run directory
+contains more than 500 entries.
 
 Run `python3 scripts/mcp/smoke.py` to check both protocol versions and verify
 that evidence comes from the public revision.
