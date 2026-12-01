@@ -71,6 +71,12 @@ legacy_session = False
 local_factory_status = False
 local_factory_scorecards = False
 FACTORY_TOOLS = frozenset({"list_factory_runs", "get_factory_run"})
+FACTORY_RUN_INPUT_SCHEMA = {
+    "type": "object",
+    "properties": {"run_id": {"type": "string", "maxLength": 100}},
+    "required": ["run_id"],
+    "additionalProperties": False,
+}
 SERVER_INFO = {"name": "posttrainllm-local", "version": "1.7.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
@@ -315,12 +321,7 @@ TOOLS = [
         "name": "get_factory_run",
         "description": "Read sanitized lifecycle status for one run ID returned by list_factory_runs.",
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
-        "inputSchema": {
-            "type": "object",
-            "properties": {"run_id": {"type": "string", "maxLength": 100}},
-            "required": ["run_id"],
-            "additionalProperties": False,
-        },
+        "inputSchema": FACTORY_RUN_INPUT_SCHEMA,
     },
     {
         "name": "get_factory_run_scorecard",
@@ -330,12 +331,7 @@ TOOLS = [
             "declare the same evaluation suite."
         ),
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
-        "inputSchema": {
-            "type": "object",
-            "properties": {"run_id": {"type": "string", "maxLength": 100}},
-            "required": ["run_id"],
-            "additionalProperties": False,
-        },
+        "inputSchema": FACTORY_RUN_INPUT_SCHEMA,
     },
 ]
 
