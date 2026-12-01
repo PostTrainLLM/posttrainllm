@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises thirteen tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises fourteen tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -29,6 +29,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises thirteen tools by 
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
 - `browse_gallery_leaderboard`
+- `browse_public_artifacts`
 - `browse_report_cards`
 - `summarize_training_log`
 
@@ -59,6 +60,13 @@ timestamp and a source pinned to the cached public revision.
 
 `browse_report_cards` lists and reads the published fine-tuning report cards,
 including the recorded decisions and source links.
+
+`browse_public_artifacts` lists the website's published release and evidence
+artifacts. Pass a slug to see the full record, including metric evidence
+classes, comparable and directional references, blockers, and the public URL.
+Both views cite the pinned registry and the website source. After editing the
+website artifact registry, run `node scripts/mcp/generate-public-artifacts.mjs`
+to refresh the published MCP projection.
 
 `summarize_training_log` accepts a caller-supplied JSONL string in the existing
 `TrainLog` schema. It returns fixed status and provenance, event counts, and

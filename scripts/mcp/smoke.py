@@ -130,6 +130,7 @@ def _check_modern() -> None:
         "browse_learning_artifacts",
         "browse_benchmarks",
         "browse_gallery_leaderboard",
+        "browse_public_artifacts",
         "browse_report_cards",
         "summarize_training_log",
     }
@@ -284,7 +285,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 13
+    assert len(legacy_responses[1]["result"]["tools"]) == 14
     assert (
         legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
         == "completed"
@@ -296,6 +297,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "docs/studies/registry.json",
         "docs/learn/artifact-journey.json",
         "browser/public/data/leaderboard.json",
+        "scripts/mcp/public-artifacts.json",
     ):
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -315,6 +317,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     docs = root / "docs"
     (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
+    (root / "scripts/mcp/public-artifacts.json").write_text(
+        '{"schema_version":1,"artifacts":[]}', encoding="utf-8"
+    )
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(
         '{"title":"Unpublished replacement"}', encoding="utf-8"
@@ -420,6 +425,7 @@ def _check_evidence_snapshot() -> None:
         _check_benchmarks(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
+        _check_public_artifacts(server, revision, meta)
 
 
 def _call_snapshot_tools(
@@ -563,6 +569,40 @@ def _check_report_cards(server: Path, revision: str, meta: object) -> None:
     assert card["public_url"] == f"https://posttrainllm.com/report-cards/{slug}"
     assert card["outcome_label"] == "report-only" and card["verified"] is False
     assert card["report"] == json.loads((ROOT / path).read_text(encoding="utf-8"))
+    assert all(result["isError"] for result in results[3:])
+
+
+def _check_public_artifacts(server: Path, revision: str, meta: object) -> None:
+    path = "scripts/mcp/public-artifacts.json"
+    expected = json.loads((ROOT / path).read_text(encoding="utf-8"))["artifacts"]
+    slug = expected[0]["slug"]
+    results = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [
+                ("browse_public_artifacts", {"limit": 1}),
+                ("browse_public_artifacts", {"offset": 1}),
+                ("browse_public_artifacts", {"slug": slug}),
+                ("browse_public_artifacts", {"slug": "../unpublished"}),
+                ("browse_public_artifacts", {"slug": "unpublished"}),
+            ],
+        )
+    ]
+    first, rest, detail = (result["structuredContent"] for result in results[:3])
+    assert first["revision"] == rest["revision"] == detail["revision"] == revision
+    assert first["total"] == len(expected) and first["next_offset"] == 1
+    assert [item["slug"] for item in first["artifacts"] + rest["artifacts"]] == [
+        item["slug"] for item in expected[:21]
+    ]
+    assert detail["source"].endswith(f"/blob/{revision}/browser/src/artifacts.ts")
+    assert detail["registry"].endswith(f"/blob/{revision}/{path}")
+    assert detail["artifact"] == {
+        **expected[0],
+        "public_url": f"https://posttrainllm.com/artifacts/{slug}",
+    }
+    assert "metrics" not in first["artifacts"][0]
     assert all(result["isError"] for result in results[3:])
 
 
@@ -936,7 +976,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 15
+        assert len(enabled_tools) == 16
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -955,7 +995,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 13
+        assert len(legacy_disabled[1]["result"]["tools"]) == 14
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
@@ -1047,7 +1087,7 @@ def _check_factory_scorecards() -> None:
             [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool in names and len(names) == 16
+        assert tool in names and len(names) == 17
         expected = {
             "run_id": "fixture-comparable",
             "baseline": {"score": 0.25, "passed": False},

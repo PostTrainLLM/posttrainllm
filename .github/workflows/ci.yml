@@ -55,7 +55,9 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Verify local MCP discovery and experiment archive
-        run: python3 scripts/mcp/smoke.py
+        run: |
+          node scripts/mcp/generate-public-artifacts.mjs --check
+          python3 scripts/mcp/smoke.py
 
       - name: Verify local MCP stdio client
         run: node --test scripts/mcp/stdio-client.test.mjs
