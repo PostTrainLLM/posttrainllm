@@ -972,11 +972,122 @@ def _check_factory_runs() -> None:
     _check_invalid_status_files(meta)
 
 
+def _check_factory_scorecards() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    tool = "get_factory_run_scorecard"
+    with tempfile.TemporaryDirectory(prefix="posttrain-mcp-scorecards-") as directory:
+        root = Path(directory)
+        server = root / "scripts/mcp/server.py"
+        server.parent.mkdir(parents=True)
+        server.write_bytes(SERVER.read_bytes())
+
+        def write_receipts(run_id: str, suite: str, score: float) -> Path:
+            run = root / "runs" / run_id
+            run.mkdir(parents=True)
+            baseline = {"score": 0.25, "suite": "suite-a", "passed": False}
+            candidate = {
+                "score": score,
+                "suite": suite,
+                "passed": True,
+                "latencyMs": 12.5,
+                "peakRssMb": 640,
+                "tokensPerSecond": 21,
+                "command": "private-command-marker",
+                "modelId": "private-model-marker",
+                "notes": "private-notes-marker",
+            }
+            (run / "eval-baseline.json").write_text(
+                json.dumps(baseline), encoding="utf-8"
+            )
+            (run / "eval-candidate.json").write_text(
+                json.dumps(candidate), encoding="utf-8"
+            )
+            return run
+
+        comparable = write_receipts("fixture-comparable", "suite-a", 0.75)
+        (comparable / "decision.json").write_text(
+            json.dumps({"decision": "ship", "reason": "private-reason-marker"}),
+            encoding="utf-8",
+        )
+        write_receipts("fixture-other-suite", "suite-b", 0.75)
+        write_receipts("fixture-infinite", "suite-a", float("inf"))
+        linked = root / "runs" / "fixture-linked"
+        linked.mkdir()
+        (linked / "eval-baseline.json").symlink_to(comparable / "eval-baseline.json")
+        (linked / "eval-candidate.json").symlink_to(comparable / "eval-candidate.json")
+
+        listing = _modern_requests()[1]
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": {"run_id": run_id}},
+                "_meta": meta,
+            }
+            for index, run_id in enumerate(
+                (
+                    "fixture-comparable",
+                    "fixture-other-suite",
+                    "fixture-infinite",
+                    "fixture-linked",
+                    "../runs",
+                ),
+                start=20,
+            )
+        ]
+        disabled = _run_server([listing, requests[0]], server, FACTORY_OPT_IN)
+        assert tool not in {entry["name"] for entry in disabled[0]["result"]["tools"]}
+        assert disabled[1]["result"]["isError"] is True
+
+        enabled = _run_server(
+            [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
+        )
+        names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
+        assert tool in names and len(names) == 16
+        expected = {
+            "run_id": "fixture-comparable",
+            "baseline": {"score": 0.25, "passed": False},
+            "candidate": {
+                "score": 0.75,
+                "passed": True,
+                "latency_ms": 12.5,
+                "peak_rss_mb": 640,
+                "tokens_per_second": 21,
+            },
+            "same_declared_suite": True,
+            "score_delta": 0.5,
+            "decision": "ship",
+        }
+        assert enabled[1]["result"]["structuredContent"] == expected
+        different = enabled[2]["result"]["structuredContent"]
+        assert different["same_declared_suite"] is False
+        assert different["score_delta"] is None and different["decision"] is None
+        assert all(reply["result"]["isError"] is True for reply in enabled[3:])
+        assert "private-" not in json.dumps(enabled[1:])
+
+        legacy = _run_server(
+            [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100,
+                    "method": "initialize",
+                    "params": {"protocolVersion": "2025-11-25"},
+                },
+                {key: value for key, value in requests[0].items() if key != "_meta"},
+            ],
+            server,
+            "--local-factory-scorecards",
+        )
+        assert legacy[1]["result"]["structuredContent"] == expected
+
+
 def main() -> int:
     _check_modern()
     _check_training_log_tool()
     _check_legacy()
     _check_factory_runs()
+    _check_factory_scorecards()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"

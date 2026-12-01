@@ -48,7 +48,7 @@ MAX_TRAIN_LOG_LINES = 4096
 MAX_TRAIN_LOG_EVENTS = 1000
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
-MAX_FACTORY_STATUS_BYTES = 16_384
+MAX_FACTORY_JSON_BYTES = 16_384
 MAX_FACTORY_JSON_DEPTH = 64
 FACTORY_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 EVIDENCE_PAGE = {
@@ -69,8 +69,9 @@ PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 legacy_session = False
 local_factory_status = False
+local_factory_scorecards = False
 FACTORY_TOOLS = frozenset({"list_factory_runs", "get_factory_run"})
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.6.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.7.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning artifacts, benchmark replays, gallery rankings, and published fine-tune report cards. "
@@ -313,6 +314,21 @@ TOOLS = [
     {
         "name": "get_factory_run",
         "description": "Read sanitized lifecycle status for one run ID returned by list_factory_runs.",
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string", "maxLength": 100}},
+            "required": ["run_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_factory_run_scorecard",
+        "description": (
+            "Read numeric baseline and candidate evaluation receipts plus the recorded decision "
+            "for one local factory run. A score difference is reported when both receipts "
+            "declare the same evaluation suite."
+        ),
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
@@ -758,7 +774,7 @@ def _has_excessive_json_depth(raw: bytes) -> bool:
     return False
 
 
-def _read_factory_status(run_dir: Path) -> dict[str, Any]:
+def _read_factory_receipt(run_dir: Path, filename: str) -> dict[str, Any]:
     root = ROOT / "runs"
     if run_dir.parent != root or not FACTORY_RUN_ID.fullmatch(run_dir.name):
         raise ValueError("Run directory is unavailable")
@@ -770,7 +786,7 @@ def _read_factory_status(run_dir: Path) -> dict[str, Any]:
         run_fd = os.open(run_dir.name, directory_flags, dir_fd=root_fd)
         try:
             fd = os.open(
-                "run-status.json",
+                filename,
                 os.O_RDONLY
                 | getattr(os, "O_NOFOLLOW", 0)
                 | getattr(os, "O_NONBLOCK", 0),
@@ -780,11 +796,11 @@ def _read_factory_status(run_dir: Path) -> dict[str, Any]:
                 metadata = os.fstat(fd)
                 if (
                     not stat.S_ISREG(metadata.st_mode)
-                    or metadata.st_size > MAX_FACTORY_STATUS_BYTES
+                    or metadata.st_size > MAX_FACTORY_JSON_BYTES
                 ):
-                    raise ValueError("Run status is unavailable")
+                    raise ValueError("Local run receipt is unavailable")
                 chunks = []
-                remaining = MAX_FACTORY_STATUS_BYTES + 1
+                remaining = MAX_FACTORY_JSON_BYTES + 1
                 while remaining:
                     chunk = os.read(fd, min(remaining, 4096))
                     if not chunk:
@@ -792,14 +808,14 @@ def _read_factory_status(run_dir: Path) -> dict[str, Any]:
                     chunks.append(chunk)
                     remaining -= len(chunk)
                 raw = b"".join(chunks)
-                if len(raw) > MAX_FACTORY_STATUS_BYTES:
-                    raise ValueError("Run status is unavailable")
+                if len(raw) > MAX_FACTORY_JSON_BYTES:
+                    raise ValueError("Local run receipt is unavailable")
                 if _has_excessive_json_depth(raw):
-                    raise ValueError("Run status is unavailable")
+                    raise ValueError("Local run receipt is unavailable")
                 try:
                     source = json.loads(raw)
                 except RecursionError as exc:
-                    raise ValueError("Run status is unavailable") from exc
+                    raise ValueError("Local run receipt is unavailable") from exc
             finally:
                 os.close(fd)
         finally:
@@ -807,7 +823,7 @@ def _read_factory_status(run_dir: Path) -> dict[str, Any]:
     finally:
         os.close(root_fd)
     if not isinstance(source, dict):
-        raise ValueError("Run status is unavailable")
+        raise ValueError("Local run receipt is unavailable")
     return source
 
 
@@ -847,7 +863,7 @@ def _factory_status_fields(
         or not isinstance(updated_at, str)
         or len(updated_at) > 40
     ):
-        raise ValueError("Run status is unavailable")
+        raise ValueError("Local run receipt is unavailable")
     return revision, phase, updated_at
 
 
@@ -858,7 +874,7 @@ def _factory_status_is_stale(phase: str, updated_at: str) -> bool:
             raise ValueError
         updated_utc = parsed.astimezone(dt.timezone.utc)
     except (OverflowError, ValueError) as exc:
-        raise ValueError("Run status is unavailable") from exc
+        raise ValueError("Local run receipt is unavailable") from exc
     age = dt.datetime.now(dt.timezone.utc) - updated_utc
     return phase not in {"decided", "failed"} and age.total_seconds() > 24 * 60 * 60
 
@@ -871,13 +887,13 @@ def _factory_failure(source: dict[str, Any], phase: str) -> dict[str, str] | Non
     if not isinstance(code, str) or not re.fullmatch(
         r"[a-z0-9][a-z0-9._-]{0,63}", code
     ):
-        raise ValueError("Run status is unavailable")
+        raise ValueError("Local run receipt is unavailable")
     return {"code": code}
 
 
 def _factory_status(run_dir: Path) -> dict[str, Any]:
     """Read and project only bounded lifecycle metadata; do not touch other run files."""
-    source = _read_factory_status(run_dir)
+    source = _read_factory_receipt(run_dir, "run-status.json")
     revision, phase, updated_at = _factory_status_fields(run_dir.name, source)
     result: dict[str, Any] = {
         "run_id": run_dir.name,
@@ -983,6 +999,69 @@ def _get_factory_run(args: dict[str, Any]) -> dict[str, Any]:
         return {"run": _factory_status(ROOT / "runs" / run_id)}
     except (OSError, ValueError, json.JSONDecodeError):
         return _tool_error("Run status not found or invalid.")
+
+
+def _factory_scores(receipt: dict[str, Any]) -> dict[str, Any]:
+    score = receipt.get("score")
+    if not _finite_number(score):
+        raise ValueError("Evaluation score is unavailable")
+    result = {"score": score}
+    for field, label in (
+        ("latencyMs", "latency_ms"),
+        ("peakRssMb", "peak_rss_mb"),
+        ("tokensPerSecond", "tokens_per_second"),
+    ):
+        value = receipt.get(field)
+        if _finite_number(value) and value >= 0:
+            result[label] = value
+    if type(receipt.get("passed")) is bool:
+        result["passed"] = receipt["passed"]
+    return result
+
+
+def _factory_decision(run_dir: Path) -> str | None:
+    try:
+        decision = _read_factory_receipt(run_dir, "decision.json").get("decision")
+    except FileNotFoundError:
+        return None
+    if decision in (
+        "ship",
+        "reject",
+        "retry-data",
+        "retry-training",
+        "retry-eval",
+        "park",
+    ):
+        return decision
+    return None
+
+
+def _get_factory_run_scorecard(args: dict[str, Any]) -> dict[str, Any]:
+    run_id = args.get("run_id")
+    if not isinstance(run_id, str) or not FACTORY_RUN_ID.fullmatch(run_id):
+        return _tool_error("Invalid run_id.")
+    directory = ROOT / "runs" / run_id
+    try:
+        baseline = _read_factory_receipt(directory, "eval-baseline.json")
+        candidate = _read_factory_receipt(directory, "eval-candidate.json")
+        first, second = _factory_scores(baseline), _factory_scores(candidate)
+        suite = baseline.get("suite")
+        same_suite = (
+            isinstance(suite, str)
+            and bool(suite.strip())
+            and suite == candidate.get("suite")
+        )
+        delta = second["score"] - first["score"] if same_suite else None
+        return {
+            "run_id": run_id,
+            "baseline": first,
+            "candidate": second,
+            "same_declared_suite": same_suite,
+            "score_delta": delta if _finite_number(delta) else None,
+            "decision": _factory_decision(directory),
+        }
+    except (OSError, ValueError, json.JSONDecodeError):
+        return _tool_error("Local evaluation receipts are unavailable or invalid.")
 
 
 def _excerpt(text: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1150,10 +1229,13 @@ TOOL_HANDLERS = {
     "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
+    "get_factory_run_scorecard": _get_factory_run_scorecard,
 }
 
 
 def _tool_is_available(name: str) -> bool:
+    if name == "get_factory_run_scorecard":
+        return local_factory_scorecards
     return local_factory_status or name not in FACTORY_TOOLS
 
 
@@ -1301,14 +1383,21 @@ def _handle(message: Any) -> dict[str, Any] | None:
 
 
 def main() -> int:
-    global local_factory_status
+    global local_factory_scorecards, local_factory_status
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--local-factory-status",
         action="store_true",
         help="Expose bounded lifecycle status from this checkout's runs/ directory.",
     )
-    local_factory_status = parser.parse_args().local_factory_status
+    parser.add_argument(
+        "--local-factory-scorecards",
+        action="store_true",
+        help="Expose the numeric evaluation receipts and recorded decisions in local run directories.",
+    )
+    options = parser.parse_args()
+    local_factory_status = options.local_factory_status
+    local_factory_scorecards = options.local_factory_scorecards
     for line in sys.stdin:
         request: Any = None
         try:
