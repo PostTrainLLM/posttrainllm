@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -45,7 +51,10 @@ test("client-style stdio config launches the local server and reads synthetic ru
     const metadata = {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
       "io.modelcontextprotocol/clientCapabilities": {},
-      "io.modelcontextprotocol/clientInfo": { name: "synthetic-client", version: "1" },
+      "io.modelcontextprotocol/clientInfo": {
+        name: "synthetic-client",
+        version: "1",
+      },
     };
     const requests = [
       { jsonrpc: "2.0", id: 1, method: "server/discover", _meta: metadata },
@@ -65,14 +74,21 @@ test("client-style stdio config launches the local server and reads synthetic ru
       cwd: root,
       env: { PATH: process.env.PATH, PYTHONIOENCODING: "utf-8" },
       encoding: "utf8",
-      input: requests.map((request) => JSON.stringify(request)).join("\n") + "\n",
+      input:
+        requests.map((request) => JSON.stringify(request)).join("\n") + "\n",
       timeout: 5000,
     });
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stderr, "");
 
-    const responses = child.stdout.trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(responses.map((response) => response.id), [1, 2, 3]);
+    const responses = child.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      responses.map((response) => response.id),
+      [1, 2, 3],
+    );
     assert.deepEqual(responses[0].result.protocolVersions, ["2026-07-28"]);
     const tools = new Set(responses[1].result.tools.map((tool) => tool.name));
     assert.ok(tools.has("list_factory_runs"));
