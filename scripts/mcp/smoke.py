@@ -681,7 +681,9 @@ def _check_run_limit(meta: dict[str, Any]) -> None:
         runs.mkdir()
         for index in range(501):
             (runs / f"empty-{index:03d}").mkdir()
-        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
+            0
+        ]
         assert response["result"]["isError"] is True
 
 
@@ -691,7 +693,9 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
         server.write_bytes(SERVER.read_bytes())
-        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
+        response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
+            0
+        ]
         assert response["result"]["structuredContent"] == {
             "runs": [],
             "truncated": False,
@@ -717,7 +721,9 @@ def _check_unusable_run_directories(meta: dict[str, Any]) -> None:
                 runs.symlink_to(outside, target_is_directory=True)
             else:
                 runs.write_text("not a directory", encoding="utf-8")
-            response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[0]
+            response = _run_server(
+                _factory_run_requests(meta)[:1], server, FACTORY_OPT_IN
+            )[0]
             assert response["result"]["isError"] is True
 
 
@@ -763,7 +769,9 @@ def _check_factory_runs() -> None:
         server.write_bytes(SERVER.read_bytes())
         _seed_factory_run_fixtures(root)
         requests = _factory_run_requests(meta)
-        disabled = _run_server([_modern_requests()[1], requests[0], requests[8]], server)
+        disabled = _run_server(
+            [_modern_requests()[1], requests[0], requests[8]], server
+        )
         disabled_tools = {tool["name"] for tool in disabled[0]["result"]["tools"]}
         assert disabled_tools.isdisjoint({"list_factory_runs", "get_factory_run"})
         for response in disabled[1:]:
