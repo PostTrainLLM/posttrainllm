@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises fourteen tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises seventeen tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -28,8 +28,10 @@ The server uses MCP's stdio JSON-RPC transport and advertises fourteen tools by 
 - `read_experiment_evidence`
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
-- `browse_gallery_leaderboard`
+- `browse_gallery_catalog` and `browse_gallery_leaderboard`
 - `browse_public_artifacts`
+- `browse_inspirations`
+- `get_mac_release`
 - `browse_report_cards`
 - `summarize_training_log`
 
@@ -52,6 +54,11 @@ status. Pass a benchmark ID to see the protocol, qualification and section names
 Pass a section to read bounded JSON text from the retained report, including
 game replays or Chess's candidate model matrix. Follow `next_offset` to read
 another page, and use the pinned `source` link to verify the exact evidence.
+
+`browse_gallery_catalog` reads the Playground gallery in display order. Pass a
+`model_id` for its exact manifest entry with its model, corpus, sample, and
+published benchmark fields where available. The response links to the public
+manifest and pins the source revision.
 
 `browse_gallery_leaderboard` lists benchmark definitions from the downloadable
 gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,

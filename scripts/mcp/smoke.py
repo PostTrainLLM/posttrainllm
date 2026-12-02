@@ -110,6 +110,9 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
+DEFAULT_TOOL_COUNT = 17
+
+
 def _check_modern() -> None:
     responses = _run_server(_modern_requests())
     assert [r["id"] for r in responses] == list(range(1, 15)), responses
@@ -130,6 +133,7 @@ def _check_modern() -> None:
         "browse_studies",
         "browse_learning_artifacts",
         "browse_benchmarks",
+        "browse_gallery_catalog",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
         "browse_inspirations",
@@ -288,7 +292,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 16
+    assert len(legacy_responses[1]["result"]["tools"]) == DEFAULT_TOOL_COUNT
     assert (
         legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
         == "completed"
@@ -300,6 +304,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "docs/studies/registry.json",
         "docs/learn/artifact-journey.json",
         "browser/public/data/leaderboard.json",
+        "browser/public/gallery/manifest.json",
         "scripts/mcp/public-artifacts.json",
         "browser/src/data/inspiration-registry.json",
         "browser/src/data/mac-release-record.json",
@@ -330,6 +335,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     )
     (root / "browser/src/data/mac-release-record.json").write_text(
         '{"state":"pending-notarization","version":"99.0.0"}', encoding="utf-8"
+    )
+    (root / "browser/public/gallery/manifest.json").write_text(
+        '{"version":1,"models":[{"id":"unpublished"}]}', encoding="utf-8"
     )
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(
@@ -422,6 +430,7 @@ def _check_evidence_snapshot() -> None:
 
         _check_dossiers(server, revision, meta)
         _check_benchmarks(server, revision, meta)
+        _check_gallery_catalog(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
         _check_public_artifacts(server, revision, meta)
@@ -445,6 +454,37 @@ def _call_snapshot_tools(
         ],
         server,
     )
+
+
+def _check_gallery_catalog(server: Path, revision: str, meta: object) -> None:
+    path = "browser/public/gallery/manifest.json"
+    manifest = json.loads((ROOT / path).read_text(encoding="utf-8"))
+    expected = next(model for model in manifest["models"] if model["id"] == "chat")
+    listing, detail, *invalid = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [
+                ("browse_gallery_catalog", {}),
+                ("browse_gallery_catalog", {"model_id": expected["id"]}),
+                ("browse_gallery_catalog", {"model_id": "unpublished"}),
+                ("browse_gallery_catalog", {"model_id": "../gallery"}),
+                ("browse_gallery_catalog", {"path": "runs/private"}),
+            ],
+        )
+    ]
+    browse = listing["structuredContent"]
+    assert browse["models"] == manifest["models"]
+    assert browse["manifest_version"] == manifest["version"]
+    assert browse["note"] == manifest.get("note")
+    assert browse["revision"] == revision
+    assert browse["source"].endswith(f"/blob/{revision}/{path}")
+    assert browse["manifest_url"] == "https://posttrainllm.com/gallery/manifest.json"
+    assert browse["playground_url"] == "https://posttrainllm.com/playground"
+    assert detail["structuredContent"]["model"] == expected
+    assert detail["structuredContent"]["source"] == browse["source"]
+    assert all(result["isError"] is True for result in invalid)
 
 
 def _check_mac_release(server: Path, revision: str, meta: object) -> None:
@@ -1055,7 +1095,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 18
+        assert len(enabled_tools) == DEFAULT_TOOL_COUNT + 2
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -1074,7 +1114,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 16
+        assert len(legacy_disabled[1]["result"]["tools"]) == DEFAULT_TOOL_COUNT
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
@@ -1166,7 +1206,7 @@ def _check_factory_scorecards() -> None:
             [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool in names and len(names) == 19
+        assert tool in names and len(names) == DEFAULT_TOOL_COUNT + 3
         expected = {
             "run_id": "fixture-comparable",
             "baseline": {"score": 0.25, "passed": False},
