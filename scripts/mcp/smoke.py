@@ -131,6 +131,7 @@ def _check_modern() -> None:
         "browse_benchmarks",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
+        "browse_inspirations",
         "browse_report_cards",
         "summarize_training_log",
     }
@@ -285,7 +286,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 14
+    assert len(legacy_responses[1]["result"]["tools"]) == 15
     assert (
         legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
         == "completed"
@@ -298,6 +299,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "docs/learn/artifact-journey.json",
         "browser/public/data/leaderboard.json",
         "scripts/mcp/public-artifacts.json",
+        "browser/src/data/inspiration-registry.json",
     ):
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -319,6 +321,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
     (root / "scripts/mcp/public-artifacts.json").write_text(
         '{"schema_version":1,"artifacts":[]}', encoding="utf-8"
+    )
+    (root / "browser/src/data/inspiration-registry.json").write_text(
+        '{"schema_version":1,"entries":[{"slug":"unpublished"}]}', encoding="utf-8"
     )
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(
@@ -381,33 +386,21 @@ def _check_evidence_snapshot() -> None:
         git("replace", revision, "HEAD")
 
         meta = _modern_requests()[0]["_meta"]
-        requests = [
-            {
-                "jsonrpc": "2.0",
-                "id": index,
-                "method": "tools/call",
-                "_meta": meta,
-                "params": {
-                    "name": "read_experiment_evidence",
-                    "arguments": {
-                        "experiment_id": "fixture",
-                        **arguments,
-                    },
-                },
-            }
-            for index, arguments in enumerate(
-                [
-                    {"limit": 6},
-                    {"offset": 6},
-                    {"source_index": 1},
-                    {"source_index": 2},
-                    {"source_index": 3},
-                    {"source": "../private"},
-                ],
-                start=1,
-            )
+        arguments = [
+            {"limit": 6},
+            {"offset": 6},
+            {"source_index": 1},
+            {"source_index": 2},
+            {"source_index": 3},
+            {"source": "../private"},
         ]
-        result = [response["result"] for response in _run_server(requests, server)]
+        calls = [
+            ("read_experiment_evidence", {"experiment_id": "fixture", **item})
+            for item in arguments
+        ]
+        result = [
+            response["result"] for response in _call_snapshot_tools(server, meta, calls)
+        ]
         first, second, external = (
             output["structuredContent"]["evidence"] for output in result[:3]
         )
@@ -426,6 +419,7 @@ def _check_evidence_snapshot() -> None:
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
         _check_public_artifacts(server, revision, meta)
+        _check_inspirations(server, revision, meta)
 
 
 def _call_snapshot_tools(
@@ -444,6 +438,54 @@ def _call_snapshot_tools(
         ],
         server,
     )
+
+
+def _check_inspirations(server: Path, revision: str, meta: object) -> None:
+    registry_path = "browser/src/data/inspiration-registry.json"
+    entries = json.loads((ROOT / registry_path).read_text(encoding="utf-8"))["entries"]
+    first, next_page, detail, fallback, *invalid = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [
+                ("browse_inspirations", {"limit": 1}),
+                ("browse_inspirations", {"offset": 1, "limit": 1}),
+                ("browse_inspirations", {"slug": "trainloop-ai"}),
+                ("browse_inspirations", {"slug": "weco"}),
+                ("browse_inspirations", {"slug": "../unpublished"}),
+                ("browse_inspirations", {"slug": "unpublished"}),
+                ("browse_inspirations", {"limit": True}),
+            ],
+        )
+    ]
+    listing = first["structuredContent"]
+    assert listing["revision"] == revision and listing["total"] == len(entries)
+    assert listing["next_offset"] == 1
+    assert listing["inspirations"][0]["slug"] == entries[0]["slug"]
+    assert (
+        next_page["structuredContent"]["inspirations"][0]["slug"] == entries[1]["slug"]
+    )
+    source = f"https://github.com/PostTrainLLM/posttrainllm/blob/{revision}"
+    assert listing["source"] == f"{source}/{registry_path}"
+    article = detail["structuredContent"]
+    expected = next(entry for entry in entries if entry["slug"] == "trainloop-ai")
+    assert article["inspiration"] == {
+        **expected,
+        "public_url": "https://posttrainllm.com/inspiration/trainloop-ai",
+    }
+    assert [study["id"] for study in article["related_studies"]] == expected["studyIds"]
+    assert article["study_source"] == f"{source}/docs/studies/registry.json"
+    assert all(
+        study["what_mattered"] and study["boundary"]
+        for study in article["related_studies"]
+    )
+    standalone = fallback["structuredContent"]
+    assert (
+        standalone["inspiration"]["localRead"] and standalone["inspiration"]["boundary"]
+    )
+    assert standalone["related_studies"] == []
+    assert all(response["isError"] for response in invalid)
 
 
 def _check_dossiers(server: Path, revision: str, meta: object) -> None:
@@ -976,7 +1018,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 16
+        assert len(enabled_tools) == 17
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -995,7 +1037,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 14
+        assert len(legacy_disabled[1]["result"]["tools"]) == 15
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
@@ -1087,7 +1129,7 @@ def _check_factory_scorecards() -> None:
             [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool in names and len(names) == 17
+        assert tool in names and len(names) == 18
         expected = {
             "run_id": "fixture-comparable",
             "baseline": {"score": 0.25, "passed": False},
