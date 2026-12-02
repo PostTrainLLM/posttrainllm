@@ -30,6 +30,8 @@ LEARNING_ARTIFACT_REGISTRY = "docs/learn/artifact-journey.json"
 PUBLIC_ARTIFACT_REGISTRY = "scripts/mcp/public-artifacts.json"
 PUBLIC_ARTIFACT_SOURCE = "browser/src/artifacts.ts"
 PUBLIC_ARTIFACT_URL = "https://posttrainllm.com/artifacts"
+INSPIRATION_REGISTRY = "browser/src/data/inspiration-registry.json"
+INSPIRATION_URL = "https://posttrainllm.com/inspiration"
 BENCHMARKS_URL = "https://posttrainllm.com/benchmarks"
 BENCHMARK_DATA = "browser/src/data/benchmarks"
 BENCHMARK_REPORTS = {
@@ -268,6 +270,20 @@ TOOLS = [
                 **PUBLIC_RECORD_PAGING,
                 "limit": {**PUBLIC_RECORD_PAGING["limit"], "default": 20},
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_inspirations",
+        "description": (
+            "Browse the published projects that shaped PostTrainLLM, or open one "
+            "inspiration by slug with primary links, related study evidence, "
+            "local lessons, and limits on what was tried."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": PUBLIC_RECORD_PAGING,
             "additionalProperties": False,
         },
     },
@@ -742,6 +758,55 @@ def _public_artifact_summary(artifact: dict[str, Any]) -> dict[str, Any]:
     fields = ("slug", "title", "state", "date", "kind", "summary", "modelRepoId")
     summary = {field: artifact[field] for field in fields if field in artifact}
     return {**summary, "public_url": public_url}
+
+
+def _browse_inspirations(args: dict[str, Any]) -> dict[str, Any]:
+    slug = args.get("slug")
+    if slug is not None and not PUBLIC_SLUG.fullmatch(slug):
+        return _tool_error("Invalid inspiration slug.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, INSPIRATION_REGISTRY))
+    if registry["schema_version"] != 1:
+        return _tool_error("Published inspiration registry schema is unavailable.")
+    entries = registry["entries"]
+    evidence = {
+        "revision": revision,
+        "source": _source_link(revision, INSPIRATION_REGISTRY),
+    }
+    if slug is not None:
+        entry = next((record for record in entries if record["slug"] == slug), None)
+        if entry is None:
+            return _tool_error("Inspiration not found.")
+        studies = json.loads(_tracked_text(revision, STUDY_REGISTRY))["studies"]
+        studies_by_id = {study["id"]: study for study in studies}
+        related = [
+            {
+                **studies_by_id[study_id],
+                "public_url": f"https://posttrainllm.com/studies/{study_id}",
+            }
+            for study_id in entry["studyIds"]
+        ]
+        return {
+            **evidence,
+            "inspiration": {**entry, "public_url": f"{INSPIRATION_URL}/{slug}"},
+            "related_studies": related,
+            "study_source": _source_link(revision, STUDY_REGISTRY),
+        }
+    offset = args.get("offset", 0)
+    end = offset + args.get("limit", 10)
+    return {
+        **evidence,
+        "inspirations": [
+            {
+                **{key: entry[key] for key in ("slug", "name", "thread", "opening")},
+                "public_url": f"{INSPIRATION_URL}/{entry['slug']}",
+            }
+            for entry in entries[offset:end]
+        ],
+        "total": len(entries),
+        "next_offset": end if end < len(entries) else None,
+        "public_url": INSPIRATION_URL,
+    }
 
 
 def _browse_report_cards(args: dict[str, Any]) -> dict[str, Any]:
@@ -1272,6 +1337,7 @@ TOOL_HANDLERS = {
     "browse_benchmarks": _browse_benchmarks,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
+    "browse_inspirations": _browse_inspirations,
     "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,
