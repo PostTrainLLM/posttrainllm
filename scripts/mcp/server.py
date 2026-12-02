@@ -267,7 +267,9 @@ TOOLS = [
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
-            "properties": {"model_id": {"type": "string", "minLength": 1, "maxLength": 100}},
+            "properties": {
+                "model_id": {"type": "string", "minLength": 1, "maxLength": 100}
+            },
             "additionalProperties": False,
         },
     },
