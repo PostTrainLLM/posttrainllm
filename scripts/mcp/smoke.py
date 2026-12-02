@@ -386,33 +386,21 @@ def _check_evidence_snapshot() -> None:
         git("replace", revision, "HEAD")
 
         meta = _modern_requests()[0]["_meta"]
-        requests = [
-            {
-                "jsonrpc": "2.0",
-                "id": index,
-                "method": "tools/call",
-                "_meta": meta,
-                "params": {
-                    "name": "read_experiment_evidence",
-                    "arguments": {
-                        "experiment_id": "fixture",
-                        **arguments,
-                    },
-                },
-            }
-            for index, arguments in enumerate(
-                [
-                    {"limit": 6},
-                    {"offset": 6},
-                    {"source_index": 1},
-                    {"source_index": 2},
-                    {"source_index": 3},
-                    {"source": "../private"},
-                ],
-                start=1,
-            )
+        arguments = [
+            {"limit": 6},
+            {"offset": 6},
+            {"source_index": 1},
+            {"source_index": 2},
+            {"source_index": 3},
+            {"source": "../private"},
         ]
-        result = [response["result"] for response in _run_server(requests, server)]
+        calls = [
+            ("read_experiment_evidence", {"experiment_id": "fixture", **item})
+            for item in arguments
+        ]
+        result = [
+            response["result"] for response in _call_snapshot_tools(server, meta, calls)
+        ]
         first, second, external = (
             output["structuredContent"]["evidence"] for output in result[:3]
         )
