@@ -27,6 +27,9 @@ EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
 EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
 STUDY_REGISTRY = "docs/studies/registry.json"
 LEARNING_ARTIFACT_REGISTRY = "docs/learn/artifact-journey.json"
+PUBLIC_ARTIFACT_REGISTRY = "scripts/mcp/public-artifacts.json"
+PUBLIC_ARTIFACT_SOURCE = "browser/src/artifacts.ts"
+PUBLIC_ARTIFACT_URL = "https://posttrainllm.com/artifacts"
 BENCHMARKS_URL = "https://posttrainllm.com/benchmarks"
 BENCHMARK_DATA = "browser/src/data/benchmarks"
 BENCHMARK_REPORTS = {
@@ -39,7 +42,12 @@ GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 REPORT_CARD_DIRECTORY = "browser/public/report-cards"
 REPORT_CARD_URL = "https://posttrainllm.com/report-cards"
-REPORT_CARD_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+PUBLIC_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+PUBLIC_RECORD_PAGING = {
+    "slug": {"type": "string", "maxLength": 100},
+    "offset": {"type": "integer", "minimum": 0, "maximum": 500, "default": 0},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 10},
+}
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
 MAX_EVIDENCE_BYTES = 1_000_000
@@ -80,7 +88,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
 SERVER_INFO = {"name": "posttrainllm-local", "version": "1.7.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "learning artifacts, benchmark replays, gallery rankings, and published fine-tune report cards. "
+    "learning and release artifacts, benchmark replays, gallery rankings, and published fine-tune report cards. "
     "Summarize training logs only from "
     "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
 )
@@ -248,6 +256,22 @@ TOOLS = [
         },
     },
     {
+        "name": "browse_public_artifacts",
+        "description": (
+            "List published model releases and evidence case studies, or open one exact public artifact. "
+            "Preserves release status, metric evidence, comparability, blockers and source links."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **PUBLIC_RECORD_PAGING,
+                "limit": {**PUBLIC_RECORD_PAGING["limit"], "default": 20},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "browse_report_cards",
         "description": (
             "List published fine-tune report cards or retrieve a complete card by its public slug. "
@@ -257,21 +281,7 @@ TOOLS = [
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "slug": {"type": "string", "maxLength": 100},
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 500,
-                    "default": 0,
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20,
-                    "default": 10,
-                },
-            },
+            "properties": PUBLIC_RECORD_PAGING,
             "additionalProperties": False,
         },
     },
@@ -694,9 +704,49 @@ def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _browse_public_artifacts(args: dict[str, Any]) -> dict[str, Any]:
+    slug = args.get("slug")
+    if slug is not None and not PUBLIC_SLUG.fullmatch(slug):
+        return _tool_error("Invalid public artifact slug.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PUBLIC_ARTIFACT_REGISTRY))
+    if registry["schema_version"] != 1:
+        return _tool_error("Published artifact registry schema is unavailable.")
+    artifacts = registry["artifacts"]
+    evidence = {
+        "revision": revision,
+        "source": _source_link(revision, PUBLIC_ARTIFACT_SOURCE),
+        "registry": _source_link(revision, PUBLIC_ARTIFACT_REGISTRY),
+    }
+    if slug is not None:
+        artifact = next((item for item in artifacts if item["slug"] == slug), None)
+        if artifact is None:
+            return _tool_error("Public artifact not found.")
+        return {
+            **evidence,
+            "artifact": {**artifact, "public_url": f"{PUBLIC_ARTIFACT_URL}/{slug}"},
+        }
+    offset = args.get("offset", 0)
+    end = offset + args.get("limit", 20)
+    return {
+        **evidence,
+        "artifacts": [_public_artifact_summary(item) for item in artifacts[offset:end]],
+        "total": len(artifacts),
+        "next_offset": end if end < len(artifacts) else None,
+        "public_url": PUBLIC_ARTIFACT_URL,
+    }
+
+
+def _public_artifact_summary(artifact: dict[str, Any]) -> dict[str, Any]:
+    public_url = f"{PUBLIC_ARTIFACT_URL}/{artifact['slug']}"
+    fields = ("slug", "title", "state", "date", "kind", "summary", "modelRepoId")
+    summary = {field: artifact[field] for field in fields if field in artifact}
+    return {**summary, "public_url": public_url}
+
+
 def _browse_report_cards(args: dict[str, Any]) -> dict[str, Any]:
     slug = args.get("slug")
-    if slug is not None and not REPORT_CARD_SLUG.fullmatch(slug):
+    if slug is not None and not PUBLIC_SLUG.fullmatch(slug):
         return _tool_error("Invalid report card slug.")
     revision = _public_revision()
     entries = set(
@@ -708,7 +758,7 @@ def _browse_report_cards(args: dict[str, Any]) -> dict[str, Any]:
         name[:-5]
         for name in entries
         if name.endswith(".json")
-        and REPORT_CARD_SLUG.fullmatch(name[:-5])
+        and PUBLIC_SLUG.fullmatch(name[:-5])
         and f"{name[:-5]}.html" in entries
     )
     if slug is not None and slug not in slugs:
@@ -1221,6 +1271,7 @@ TOOL_HANDLERS = {
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
+    "browse_public_artifacts": _browse_public_artifacts,
     "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,
