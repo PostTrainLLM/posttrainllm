@@ -32,6 +32,16 @@ PUBLIC_ARTIFACT_SOURCE = "browser/src/artifacts.ts"
 PUBLIC_ARTIFACT_URL = "https://posttrainllm.com/artifacts"
 INSPIRATION_REGISTRY = "browser/src/data/inspiration-registry.json"
 INSPIRATION_URL = "https://posttrainllm.com/inspiration"
+MAC_RELEASE_RECORD = "browser/src/data/mac-release-record.json"
+MAC_RELEASE_URL = "https://posttrainllm.com/releases/mac.json"
+MAC_RELEASE_CHECKS = (
+    "developerIdSigned",
+    "hardenedRuntime",
+    "notarized",
+    "stapled",
+    "gatekeeperAccepted",
+    "checksumVerified",
+)
 BENCHMARKS_URL = "https://posttrainllm.com/benchmarks"
 BENCHMARK_DATA = "browser/src/data/benchmarks"
 BENCHMARK_REPORTS = {
@@ -284,6 +294,20 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": PUBLIC_RECORD_PAGING,
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_mac_release",
+        "description": (
+            "Read the published PostTrainLLM Mac release version, requirements, "
+            "and verification status. The DMG link and SHA-256 appear only when "
+            "the published release record passes all checks."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
             "additionalProperties": False,
         },
     },
@@ -806,6 +830,83 @@ def _browse_inspirations(args: dict[str, Any]) -> dict[str, Any]:
         "total": len(entries),
         "next_offset": end if end < len(entries) else None,
         "public_url": INSPIRATION_URL,
+    }
+
+
+def _approved_mac_artifact(value: Any) -> bool:
+    return isinstance(value, str) and (
+        re.fullmatch(
+            r"https://github\.com/PostTrainLLM/posttrainllm/releases/download/"
+            r"[0-9A-Za-z][0-9A-Za-z._+-]*/[0-9A-Za-z][0-9A-Za-z._+-]*\.[dD][mM][gG]",
+            value,
+        )
+        is not None
+    )
+
+
+def _mac_release_identity(record: dict[str, Any]) -> tuple[dict[str, str], bool]:
+    expected = {
+        "product": "PostTrainLLM",
+        "platform": "macOS",
+        "architecture": "Apple Silicon",
+    }
+    patterns = {
+        "version": r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?",
+        "build": r"[0-9]+",
+        "minimumMacOS": r"[0-9]+(?:\.[0-9]+){0,2}",
+        "recordUpdated": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    }
+    identity = dict.fromkeys(patterns, "unknown")
+    for key in patterns:
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            identity[key] = value
+    valid = all(record.get(key) == value for key, value in expected.items()) and all(
+        re.fullmatch(pattern, identity[key]) for key, pattern in patterns.items()
+    )
+    try:
+        dt.date.fromisoformat(identity["recordUpdated"])
+    except ValueError:
+        valid = False
+    return {**expected, **identity}, valid
+
+
+def _mac_release_projection(record: dict[str, Any]) -> dict[str, Any]:
+    identity, valid = _mac_release_identity(record)
+    checks = record.get("verification")
+    if not isinstance(checks, dict):
+        checks = {}
+    verification = {key: checks.get(key) is True for key in MAC_RELEASE_CHECKS}
+    artifact = record.get("artifactURL")
+    checksum = record.get("sha256")
+    downloadable = (
+        valid
+        and record.get("state") == "available"
+        and all(verification.values())
+        and _approved_mac_artifact(artifact)
+        and isinstance(checksum, str)
+        and re.fullmatch(r"[0-9a-fA-F]{64}", checksum) is not None
+    )
+    return {
+        **identity,
+        "state": "available" if downloadable else "pending-notarization",
+        "downloadable": downloadable,
+        "artifactURL": artifact if downloadable else None,
+        "sha256": checksum.lower() if downloadable else None,
+        "verification": verification,
+    }
+
+
+def _get_mac_release(_args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    record = json.loads(_tracked_text(revision, MAC_RELEASE_RECORD))
+    if not isinstance(record, dict):
+        return _tool_error("Published Mac release record is unavailable.")
+    return {
+        "release": _mac_release_projection(record),
+        "revision": revision,
+        "source": _source_link(revision, MAC_RELEASE_RECORD),
+        "published_manifest": MAC_RELEASE_URL,
     }
 
 
@@ -1338,6 +1439,7 @@ TOOL_HANDLERS = {
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
     "browse_inspirations": _browse_inspirations,
+    "get_mac_release": _get_mac_release,
     "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
     "list_factory_runs": _list_factory_runs,

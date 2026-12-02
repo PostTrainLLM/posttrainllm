@@ -2,6 +2,7 @@
 """Bounded end-to-end stdio protocol smoke for the local PostTrainLLM MCP."""
 
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -132,6 +133,7 @@ def _check_modern() -> None:
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
         "browse_inspirations",
+        "get_mac_release",
         "browse_report_cards",
         "summarize_training_log",
     }
@@ -286,7 +288,7 @@ def _check_legacy() -> None:
     ]
     legacy_responses = _run_server(requests)
     assert legacy_responses[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert len(legacy_responses[1]["result"]["tools"]) == 15
+    assert len(legacy_responses[1]["result"]["tools"]) == 16
     assert (
         legacy_responses[2]["result"]["structuredContent"]["summary"]["status"]
         == "completed"
@@ -300,6 +302,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "browser/public/data/leaderboard.json",
         "scripts/mcp/public-artifacts.json",
         "browser/src/data/inspiration-registry.json",
+        "browser/src/data/mac-release-record.json",
     ):
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -324,6 +327,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     )
     (root / "browser/src/data/inspiration-registry.json").write_text(
         '{"schema_version":1,"entries":[{"slug":"unpublished"}]}', encoding="utf-8"
+    )
+    (root / "browser/src/data/mac-release-record.json").write_text(
+        '{"state":"pending-notarization","version":"99.0.0"}', encoding="utf-8"
     )
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(
@@ -420,6 +426,7 @@ def _check_evidence_snapshot() -> None:
         _check_report_cards(server, revision, meta)
         _check_public_artifacts(server, revision, meta)
         _check_inspirations(server, revision, meta)
+        _check_mac_release(server, revision, meta)
 
 
 def _call_snapshot_tools(
@@ -438,6 +445,36 @@ def _call_snapshot_tools(
         ],
         server,
     )
+
+
+def _check_mac_release(server: Path, revision: str, meta: object) -> None:
+    path = "browser/src/data/mac-release-record.json"
+    expected = json.loads((ROOT / path).read_text(encoding="utf-8"))
+    request = [("get_mac_release", {}), ("get_mac_release", {"path": "anything"})]
+    good, invalid = _call_snapshot_tools(server, meta, request)
+    record = good["result"]["structuredContent"]
+    available = expected["state"] == "available"
+    assert record["release"] == {
+        **expected,
+        "downloadable": available,
+        "artifactURL": expected["artifactURL"] if available else None,
+        "sha256": expected["sha256"].lower() if available else None,
+    }
+    assert record["revision"] == revision
+    assert record["source"].endswith(f"/blob/{revision}/{path}")
+    assert record["published_manifest"] == "https://posttrainllm.com/releases/mac.json"
+    assert invalid["result"]["isError"] is True
+    project = runpy.run_path(str(server))["_mac_release_projection"]
+    for changes in [
+        {"state": "pending-notarization"},
+        {"artifactURL": "https://example.com/posttrainllm.dmg"},
+        {"sha256": "unknown"},
+        {"verification": {**expected["verification"], "stapled": False}},
+    ]:
+        pending = project({**expected, **changes})
+        assert pending["state"] == "pending-notarization"
+        assert pending["downloadable"] is False
+        assert pending["artifactURL"] is None and pending["sha256"] is None
 
 
 def _check_inspirations(server: Path, revision: str, meta: object) -> None:
@@ -1018,7 +1055,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == 17
+        assert len(enabled_tools) == 18
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -1037,7 +1074,7 @@ def _check_factory_runs() -> None:
             },
         ]
         legacy_disabled = _run_server(legacy_requests, server)
-        assert len(legacy_disabled[1]["result"]["tools"]) == 15
+        assert len(legacy_disabled[1]["result"]["tools"]) == 16
         assert legacy_disabled[2]["result"]["isError"] is True
         legacy_enabled = _run_server(legacy_requests, server, FACTORY_OPT_IN)
         assert legacy_enabled[0]["result"]["protocolVersion"] == "2025-11-25"
@@ -1129,7 +1166,7 @@ def _check_factory_scorecards() -> None:
             [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool in names and len(names) == 18
+        assert tool in names and len(names) == 19
         expected = {
             "run_id": "fixture-comparable",
             "baseline": {"score": 0.25, "passed": False},

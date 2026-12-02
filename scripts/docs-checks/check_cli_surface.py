@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINT = ROOT / "native-mac/Sources/TinyGPT/TinyGPT.swift"
 CATALOG = ROOT / "native-mac/Sources/TinyGPT/CLICommandCatalog.swift"
 EXPERIMENTAL = ROOT / "native-mac/Sources/TinyGPT/ExperimentalCommands.swift"
-MAC_RELEASE = ROOT / "browser/src/data/mac-release.ts"
+MAC_RELEASE = ROOT / "browser/src/data/mac-release-record.json"
 
 
 def fail(message: str) -> None:
@@ -84,13 +85,15 @@ def validate_default_help(catalog: str, experimental_names: list[str]) -> None:
 
 
 def validate_version(catalog: str) -> str:
-    release = MAC_RELEASE.read_text()
+    try:
+        release = json.loads(MAC_RELEASE.read_text())
+    except (OSError, ValueError):
+        fail("could not read the Mac release record")
     cli_match = re.search(r'static let version = "([^"]+)"', catalog)
-    release_match = re.search(r'^\s*version: "([^"]+)",$', release, re.MULTILINE)
-    if not cli_match or not release_match:
+    release_version = release.get("version") if isinstance(release, dict) else None
+    if not cli_match or not isinstance(release_version, str) or not release_version:
         fail("could not resolve CLI and Mac release versions")
     cli_version = cli_match.group(1)
-    release_version = release_match.group(1)
     if cli_version != release_version:
         fail(f"CLI version {cli_version} != Mac release version {release_version}")
     return cli_version
