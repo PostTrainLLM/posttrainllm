@@ -27,9 +27,7 @@
         "label": "Baseten on post-training",
         "href": "https://www.baseten.co/about-us/#post-training"
       },
-      "studyIds": [
-        "baseten-post-training"
-      ]
+      "studyIds": ["baseten-post-training"]
     },
     {
       "slug": "hugging-face",
@@ -40,9 +38,7 @@
         "label": "Hugging Face models",
         "href": "https://huggingface.co/models"
       },
-      "studyIds": [
-        "hugging-face-sql-specialists"
-      ]
+      "studyIds": ["hugging-face-sql-specialists"]
     },
     {
       "slug": "sqlcoder",
@@ -53,9 +49,7 @@
         "label": "Defog SQLCoder",
         "href": "https://github.com/defog-ai/sqlcoder"
       },
-      "studyIds": [
-        "defog-sqlcoder-arctic-text2sql"
-      ],
+      "studyIds": ["defog-sqlcoder-arctic-text2sql"],
       "reading": [
         {
           "label": "Arctic Text2SQL",
@@ -72,9 +66,7 @@
         "label": "Apple Foundation Models framework",
         "href": "https://developer.apple.com/documentation/foundationmodels"
       },
-      "studyIds": [
-        "apple-on-device-foundation-models"
-      ]
+      "studyIds": ["apple-on-device-foundation-models"]
     },
     {
       "slug": "castform",
@@ -85,9 +77,7 @@
         "label": "Castform",
         "href": "https://castform.com/"
       },
-      "studyIds": [
-        "castform-rl-finetune"
-      ]
+      "studyIds": ["castform-rl-finetune"]
     },
     {
       "slug": "cline",
@@ -98,9 +88,7 @@
         "label": "Cline source",
         "href": "https://github.com/cline/cline"
       },
-      "studyIds": [
-        "cline-context-hierarchy"
-      ]
+      "studyIds": ["cline-context-hierarchy"]
     },
     {
       "slug": "gigatoken",
@@ -111,9 +99,7 @@
         "label": "Gigatoken source",
         "href": "https://github.com/marcelroed/gigatoken"
       },
-      "studyIds": [
-        "gigatoken"
-      ]
+      "studyIds": ["gigatoken"]
     },
     {
       "slug": "needle-2",
@@ -124,9 +110,7 @@
         "label": "Needle 2 model card",
         "href": "https://huggingface.co/Cactus-Compute/needle2"
       },
-      "studyIds": [
-        "needle-2"
-      ]
+      "studyIds": ["needle-2"]
     },
     {
       "slug": "parakeet-wgsl",
@@ -137,9 +121,7 @@
         "label": "parakeet.wgsl source",
         "href": "https://github.com/narcotic-sh/parakeet.wgsl"
       },
-      "studyIds": [
-        "parakeet-wgsl"
-      ]
+      "studyIds": ["parakeet-wgsl"]
     },
     {
       "slug": "savante-aryabhata",
@@ -150,9 +132,7 @@
         "label": "Savante",
         "href": "https://savante.ai/"
       },
-      "studyIds": [
-        "savante-aryabhata"
-      ],
+      "studyIds": ["savante-aryabhata"],
       "reading": [
         {
           "label": "Aryabhata paper",
@@ -169,9 +149,7 @@
         "label": "Bonsai 2 release",
         "href": "https://prismml.com/news/bonsai-2-27b"
       },
-      "studyIds": [
-        "bonsai-2-27b"
-      ],
+      "studyIds": ["bonsai-2-27b"],
       "reading": [
         {
           "label": "MLX model card",
@@ -188,9 +166,7 @@
         "label": "QORL project",
         "href": "https://rohanbansal.com/qorl"
       },
-      "studyIds": [
-        "qorl"
-      ]
+      "studyIds": ["qorl"]
     },
     {
       "slug": "vllm",
@@ -201,9 +177,7 @@
         "label": "vLLM source",
         "href": "https://github.com/vllm-project/vllm"
       },
-      "studyIds": [
-        "inside-vllm"
-      ],
+      "studyIds": ["inside-vllm"],
       "reading": [
         {
           "label": "Inside vLLM",
@@ -220,9 +194,7 @@
         "label": "Splash source",
         "href": "https://github.com/incoai/splash"
       },
-      "studyIds": [
-        "splash-mac-inference"
-      ],
+      "studyIds": ["splash-mac-inference"],
       "reading": [
         {
           "label": "Launch article",
@@ -239,9 +211,7 @@
         "label": "Halo source",
         "href": "https://github.com/whitecircle/halo"
       },
-      "studyIds": [
-        "halo"
-      ],
+      "studyIds": ["halo"],
       "evidence": [
         {
           "label": "Source review and completed local adoptions",
