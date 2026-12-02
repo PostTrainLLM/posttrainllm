@@ -2,7 +2,7 @@
 """Local, read-only MCP discovery for PostTrainLLM's tracked catalogs.
 
 Run with: python3 scripts/mcp/server.py
-Uses tracked recipes, learning paths, experiment evidence, and public dossiers.
+Uses tracked recipes, learning paths, experiment evidence, and public catalogs.
 """
 
 from __future__ import annotations
@@ -50,6 +50,9 @@ BENCHMARK_REPORTS = {
     "game-2048": ("Character 2048", f"{BENCHMARK_DATA}/game-2048-pilot-v1.json"),
 }
 CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json"
+GALLERY_MANIFEST = "browser/public/gallery/manifest.json"
+GALLERY_MANIFEST_URL = "https://posttrainllm.com/gallery/manifest.json"
+GALLERY_PLAYGROUND_URL = "https://posttrainllm.com/playground"
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 REPORT_CARD_DIRECTORY = "browser/public/report-cards"
@@ -250,6 +253,21 @@ TOOLS = [
                 "section": {"type": "string", "maxLength": 100},
                 **EVIDENCE_PAGE,
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_gallery_catalog",
+        "description": (
+            "Browse the published Playground model gallery in display order or "
+            "inspect an exact model by model_id. Returns the displayed model metadata, "
+            "published training and benchmark fields where available, and the pinned "
+            "manifest. Artifact filenames are manifest metadata."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"model_id": {"type": "string", "minLength": 1, "maxLength": 100}},
             "additionalProperties": False,
         },
     },
@@ -715,6 +733,28 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
         "revision": revision,
         **_excerpt(text, args),
     }
+
+
+def _browse_gallery_catalog(args: dict[str, Any]) -> dict[str, Any]:
+    model_id = args.get("model_id")
+    if model_id is not None and not PUBLIC_SLUG.fullmatch(model_id):
+        return _tool_error("Invalid gallery model ID.")
+    revision = _public_revision()
+    manifest = json.loads(_tracked_text(revision, GALLERY_MANIFEST))
+    models = manifest["models"]
+    result = {
+        "manifest_version": manifest["version"],
+        "manifest_url": GALLERY_MANIFEST_URL,
+        "playground_url": GALLERY_PLAYGROUND_URL,
+        "revision": revision,
+        "source": _source_link(revision, GALLERY_MANIFEST),
+    }
+    if model_id is None:
+        return {**result, "note": manifest.get("note"), "models": models}
+    model = _find(models, model_id)
+    if model is None:
+        return _tool_error("Gallery model not found.")
+    return {**result, "model": model}
 
 
 def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
@@ -1436,6 +1476,7 @@ TOOL_HANDLERS = {
     "browse_studies": _browse_studies,
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
+    "browse_gallery_catalog": _browse_gallery_catalog,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
     "browse_inspirations": _browse_inspirations,
