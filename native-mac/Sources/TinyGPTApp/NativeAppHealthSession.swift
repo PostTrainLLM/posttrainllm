@@ -10,7 +10,7 @@ final class NativeAppHealthSession {
     private let transport: NativeAppHealthTransport
 
     init(
-        transport: NativeAppHealthTransport = NativeAppHealthTransport(),
+        transport: NativeAppHealthTransport,
         apply: @escaping @Sendable (Bool) async -> Void
     ) {
         let (states, updates) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))

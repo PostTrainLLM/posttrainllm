@@ -9,7 +9,7 @@ struct NativeAppHealthSessionTests {
     @MainActor
     func sendsSessionTransitionsOnlyWithConsentInForeground() async {
         let (events, observer) = AsyncStream<Bool>.makeStream()
-        let session = NativeAppHealthSession { _ = observer.yield($0) }
+        let session = NativeAppHealthSession(transport: NativeAppHealthTransport()) { _ = observer.yield($0) }
         var observed = events.makeAsyncIterator()
 
         session.update(sharingEnabled: false, foreground: true)
@@ -32,7 +32,7 @@ struct NativeAppHealthSessionTests {
     @MainActor
     func discardsAnActivationSupersededByOptOut() async {
         let (events, observer) = AsyncStream<Bool>.makeStream()
-        let session = NativeAppHealthSession { _ = observer.yield($0) }
+        let session = NativeAppHealthSession(transport: NativeAppHealthTransport()) { _ = observer.yield($0) }
         var observed = events.makeAsyncIterator()
 
         session.update(sharingEnabled: true, foreground: true)
