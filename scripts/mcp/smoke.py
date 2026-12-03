@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 17
+DEFAULT_TOOL_COUNT = 18
 
 
 def _check_modern() -> None:
@@ -133,6 +133,7 @@ def _check_modern() -> None:
         "browse_studies",
         "browse_learning_artifacts",
         "browse_benchmarks",
+        "browse_saved_evaluations",
         "browse_gallery_catalog",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
@@ -316,6 +317,10 @@ def _seed_dossier_catalogs(root: Path) -> None:
     (root / benchmark_data).mkdir(parents=True)
     for path in (ROOT / benchmark_data).glob("*.json"):
         (root / benchmark_data / path.name).write_bytes(path.read_bytes())
+    saved_evaluations = Path("docs/artifacts")
+    (root / saved_evaluations).mkdir(parents=True)
+    for artifact in (ROOT / saved_evaluations).glob("*.jsonl"):
+        (root / saved_evaluations / artifact.name).write_bytes(artifact.read_bytes())
     report_cards = Path("browser/public/report-cards")
     (root / report_cards).mkdir(parents=True)
     for path in (ROOT / report_cards).iterdir():
@@ -339,6 +344,11 @@ def _replace_unpublished_evidence(root: Path) -> None:
     (root / "browser/public/gallery/manifest.json").write_text(
         '{"version":1,"models":[{"id":"unpublished"}]}', encoding="utf-8"
     )
+    saved_evaluations = docs / "artifacts"
+    (saved_evaluations / "score-n02-final-20260607-0017.jsonl").write_text(
+        "", encoding="utf-8"
+    )
+    (saved_evaluations / "local-only.jsonl").write_text("{}\n", encoding="utf-8")
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(
         '{"title":"Unpublished replacement"}', encoding="utf-8"
@@ -430,6 +440,7 @@ def _check_evidence_snapshot() -> None:
 
         _check_dossiers(server, revision, meta)
         _check_benchmarks(server, revision, meta)
+        _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
@@ -594,6 +605,34 @@ def _check_dossiers(server: Path, revision: str, meta: object) -> None:
         == "https://posttrainllm.com/learn/artifacts/byte-tinygpt"
     )
     assert responses[4]["result"]["isError"] is True
+
+
+def _check_saved_evaluations(server: Path, revision: str, meta: object) -> None:
+    slug = "score-n02-final-20260607-0017"
+    requests = [
+        {"limit": 1},
+        {"offset": 1, "limit": 1},
+        {"slug": slug, "limit": 1},
+        {"slug": slug, "offset": 2, "limit": 1},
+        {"slug": "local-only"},
+        {"slug": "../public"},
+    ]
+    calls = [("browse_saved_evaluations", args) for args in requests]
+    results = [reply["result"] for reply in _call_snapshot_tools(server, meta, calls)]
+    first, second, candidate, baseline = (
+        item["structuredContent"] for item in results[:4]
+    )
+    assert first["revision"] == second["revision"] == revision
+    assert first["total"] >= 4 and first["next_offset"] == 1
+    assert first["artifacts"][0]["slug"] != second["artifacts"][0]["slug"]
+    assert candidate["source"].endswith(f"/blob/{revision}/docs/artifacts/{slug}.jsonl")
+    assert candidate["total"] == 4 and candidate["next_offset"] == 1
+    assert candidate["rows"][0]["score"] == 0.2
+    assert candidate["rows"][0]["n_examples"] == 30
+    assert candidate["rows"][0]["baseline"] is False
+    assert baseline["rows"][0]["baseline"] is True
+    assert "model_path" not in candidate["rows"][0]
+    assert all(item["isError"] for item in results[4:])
 
 
 def _check_benchmarks(server: Path, revision: str, meta: object) -> None:

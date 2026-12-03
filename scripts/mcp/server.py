@@ -65,6 +65,7 @@ PUBLIC_RECORD_PAGING = {
 }
 PUBLIC_REPO = "https://github.com/PostTrainLLM/posttrainllm"
 PUBLIC_REF = "refs/remotes/origin/main"
+PUBLIC_EVALUATION_DIR = "docs/artifacts"
 MAX_EVIDENCE_BYTES = 1_000_000
 MAX_TRAIN_LOG_BYTES = 256_000
 MAX_TRAIN_LOG_LINES = 4096
@@ -100,10 +101,11 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.7.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.8.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
-    "learning and release artifacts, benchmark replays, gallery rankings, and published fine-tune report cards. "
+    "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
+    "and published fine-tune report cards. "
     "Summarize training logs only from "
     "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
 )
@@ -253,6 +255,20 @@ TOOLS = [
                 "section": {"type": "string", "maxLength": 100},
                 **EVIDENCE_PAGE,
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_saved_evaluations",
+        "description": (
+            "List the published result files shown in the Mac Eval archive, or open one by slug. "
+            "Returns paginated scores, task and metric names, checkpoint steps, sample sizes, "
+            "and baseline markers with pinned provenance."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": PUBLIC_RECORD_PAGING,
             "additionalProperties": False,
         },
     },
@@ -734,6 +750,90 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
         "source": source,
         "revision": revision,
         **_excerpt(text, args),
+    }
+
+
+def _saved_evaluation_files(revision: str) -> dict[str, str]:
+    entries = _git("ls-tree", "-r", "-z", revision, "--", PUBLIC_EVALUATION_DIR)
+    files = {}
+    for entry in entries.decode("utf-8", errors="replace").split("\0"):
+        header, _, name = entry.partition("\t")
+        mode = header.split(" ", 1)[0]
+        path = PurePosixPath(name)
+        if (
+            mode in {"100644", "100755"}
+            and str(path.parent) == PUBLIC_EVALUATION_DIR
+            and path.suffix == ".jsonl"
+            and PUBLIC_SLUG.fullmatch(path.stem)
+        ):
+            files[path.stem] = name
+    return files
+
+
+def _saved_evaluation_row(line: str) -> dict[str, Any] | None:
+    try:
+        row = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(row, dict):
+        return None
+    required_strings = ("model_name", "task", "metric")
+    if not all(isinstance(row.get(key), str) and row[key] for key in required_strings):
+        return None
+    n_examples = row.get("n_examples")
+    if not all(
+        (
+            _finite_number(row.get("score")),
+            type(n_examples) is int and n_examples >= 0,
+            type(row.get("baseline")) is bool,
+        )
+    ):
+        return None
+
+    result = {
+        key: row[key] for key in (*required_strings, "score", "n_examples", "baseline")
+    }
+    for key in ("run_id", "subtask", "timestamp", "harness_version"):
+        if isinstance(row.get(key), str):
+            result[key] = row[key]
+    if type(row.get("model_step")) is int and row["model_step"] >= 0:
+        result["model_step"] = row["model_step"]
+    if _finite_number(row.get("wall_seconds")) and row["wall_seconds"] >= 0:
+        result["wall_seconds"] = row["wall_seconds"]
+    return result
+
+
+def _browse_saved_evaluations(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    files = _saved_evaluation_files(revision)
+    offset = args.get("offset", 0)
+    end = offset + args.get("limit", 10)
+    slug = args.get("slug")
+    if slug is None:
+        slugs = sorted(files, reverse=True)
+        return {
+            "revision": revision,
+            "artifacts": [
+                {"slug": key, "source": _source_link(revision, files[key])}
+                for key in slugs[offset:end]
+            ],
+            "total": len(slugs),
+            "next_offset": end if end < len(slugs) else None,
+        }
+    if slug not in files:
+        return _tool_error("Published evaluation artifact not found.")
+
+    name = files[slug]
+    lines = [line for line in _tracked_text(revision, name).split("\n") if line.strip()]
+    rows = [row for line in lines if (row := _saved_evaluation_row(line)) is not None]
+    return {
+        "revision": revision,
+        "slug": slug,
+        "source": _source_link(revision, name),
+        "rows": rows[offset:end],
+        "total": len(rows),
+        "invalid_row_count": len(lines) - len(rows),
+        "next_offset": end if end < len(rows) else None,
     }
 
 
@@ -1478,6 +1578,7 @@ TOOL_HANDLERS = {
     "browse_studies": _browse_studies,
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
+    "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
