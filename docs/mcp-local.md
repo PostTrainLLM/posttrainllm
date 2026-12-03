@@ -99,6 +99,18 @@ throughput and the recorded decision when available. The score difference is
 reported only when both receipts declare the same suite. The tool leaves
 training inputs, commands, logs, notes and evidence paths private.
 
+To use the Mac app's model compatibility check through the existing
+connection, add `--native-model-check-cli` followed by the absolute path to the
+trusted PostTrainLLM CLI. In an installed Mac bundle this is
+`/Applications/posttrainllm.app/Contents/MacOS/posttrainllm-cli`.
+
+`check_model_compatibility` takes an `owner/repository` ID or an HTTPS
+Hugging Face model, revision, or file URL. It reports the separate operation
+verdicts and execution stages from the native checker. By default it checks
+the host Mac. Pass `chip`, `ram_gb`, `disk_gb`, or `macos` to check a manual
+configuration. The connector uses public metadata and bounded header reads,
+keeps tokens out of the child environment, and omits raw verification receipts.
+
 Run `python3 scripts/mcp/smoke.py` and
 `node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
 synthetic log summaries, and evidence from the public revision.

@@ -1244,12 +1244,114 @@ def _check_factory_scorecards() -> None:
         assert legacy[1]["result"]["structuredContent"] == expected
 
 
+def _check_native_model_compatibility() -> None:
+    import native_model_check
+
+    tool_name = "check_model_compatibility"
+    listing = _modern_requests()[1]
+    meta = listing["_meta"]
+    with tempfile.TemporaryDirectory(prefix="posttrain-model-check-") as directory:
+        cli = Path(directory) / "posttrainllm-cli"
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            """import json, os, sys, time
+assert sys.argv[1] == 'model-check' and sys.argv[3] == '--json'
+assert set(os.environ) <= {'PATH', 'LANG', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}
+model = sys.argv[2]
+if model == 'owner/oversized':
+    print('x' * 100_000)
+    sys.exit(0)
+if model == 'owner/slow':
+    time.sleep(30)
+    sys.exit(1)
+manual = '--ram-gb' in sys.argv
+if manual:
+    assert sys.argv[4:] == ['--chip', 'Apple M4', '--ram-gb', '24', '--disk-gb', '200', '--macos', '26.1']
+print(json.dumps({
+    'schema_version': 2,
+    'verdict': 'changes_required',
+    'model': {'id': 'owner/model', 'revision': 'main'},
+    'environment': {
+        'source': 'manual' if manual else 'detected',
+        'runtimes': [{'name': 'mlx', 'found': True, 'detail': 'private-local-path'}],
+    },
+    'operations': [{'operation': 'load', 'status': 'unverified'}],
+    'execution_stages': [{'stage': 'download', 'status': 'pending'}],
+    'verification_receipt': {'stderr': 'private-receipt'},
+    'agent_prompt': 'private-raw-prompt',
+}))
+""",
+            encoding="utf-8",
+        )
+        cli.chmod(0o700)
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "_meta": meta,
+                "params": {"name": tool_name, "arguments": arguments},
+            }
+            for index, arguments in enumerate(
+                (
+                    {"model": "owner/model"},
+                    {
+                        "model": "https://huggingface.co/owner/model/tree/main",
+                        "chip": "Apple M4",
+                        "ram_gb": 24,
+                        "disk_gb": 200,
+                        "macos": "26.1",
+                    },
+                    {"model": "https://huggingface.co@elsewhere.invalid/owner/model"},
+                    {
+                        "model": "https://huggingface.co/owner/model/blob/main/%2e%2e/model.gguf"
+                    },
+                    {"model": "owner/model", "chip": "--help"},
+                    {"model": "owner/model", "download": True},
+                    {"model": "owner/oversized"},
+                ),
+                start=50,
+            )
+        ]
+        disabled = _run_server([listing, requests[0]])
+        assert tool_name not in {
+            entry["name"] for entry in disabled[0]["result"]["tools"]
+        }
+        assert disabled[1]["result"]["isError"] is True
+        enabled = _run_server(
+            [listing, *requests], SERVER, "--native-model-check-cli", str(cli)
+        )
+        names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
+        assert tool_name in names and len(names) == DEFAULT_TOOL_COUNT + 1
+        assert all("structuredContent" in reply["result"] for reply in enabled[1:3]), (
+            enabled[1:3]
+        )
+        local, manual = (reply["result"]["structuredContent"] for reply in enabled[1:3])
+        assert local["environment"]["source"] == "detected"
+        assert manual["environment"]["source"] == "manual"
+        assert local["operations"][0]["status"] == "unverified"
+        assert all(reply["result"]["isError"] is True for reply in enabled[3:])
+        assert "private-" not in json.dumps(enabled)
+
+        timeout = native_model_check.TIMEOUT_SECONDS
+        try:
+            native_model_check.TIMEOUT_SECONDS = 0.1
+            native_model_check.check(cli, {"model": "owner/slow"})
+        except native_model_check.CheckError as exc:
+            assert "timed out" in str(exc)
+        else:
+            raise AssertionError("Native checker exceeded its deadline.")
+        finally:
+            native_model_check.TIMEOUT_SECONDS = timeout
+
+
 def main() -> int:
     _check_modern()
     _check_training_log_tool()
     _check_legacy()
     _check_factory_runs()
     _check_factory_scorecards()
+    _check_native_model_compatibility()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"
