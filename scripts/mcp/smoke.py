@@ -345,7 +345,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
         '{"version":1,"models":[{"id":"unpublished"}]}', encoding="utf-8"
     )
     saved_evaluations = docs / "artifacts"
-    (saved_evaluations / "score-n02-final-20260607-0017.jsonl").write_text("", encoding="utf-8")
+    (saved_evaluations / "score-n02-final-20260607-0017.jsonl").write_text(
+        "", encoding="utf-8"
+    )
     (saved_evaluations / "local-only.jsonl").write_text("{}\n", encoding="utf-8")
     report_cards = root / "browser/public/report-cards"
     (report_cards / "qwen06-sql-routed-v1.json").write_text(

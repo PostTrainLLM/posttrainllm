@@ -780,17 +780,18 @@ def _saved_evaluation_row(line: str) -> dict[str, Any] | None:
     required_strings = ("model_name", "task", "metric")
     if not all(isinstance(row.get(key), str) and row[key] for key in required_strings):
         return None
-    if (
-        not _finite_number(row.get("score"))
-        or type(row.get("n_examples")) is not int
-        or row["n_examples"] < 0
-        or type(row.get("baseline")) is not bool
+    n_examples = row.get("n_examples")
+    if not all(
+        (
+            _finite_number(row.get("score")),
+            type(n_examples) is int and n_examples >= 0,
+            type(row.get("baseline")) is bool,
+        )
     ):
         return None
 
     result = {
-        key: row[key]
-        for key in (*required_strings, "score", "n_examples", "baseline")
+        key: row[key] for key in (*required_strings, "score", "n_examples", "baseline")
     }
     for key in ("run_id", "subtask", "timestamp", "harness_version"):
         if isinstance(row.get(key), str):
@@ -823,9 +824,7 @@ def _browse_saved_evaluations(args: dict[str, Any]) -> dict[str, Any]:
         return _tool_error("Published evaluation artifact not found.")
 
     name = files[slug]
-    lines = [
-        line for line in _tracked_text(revision, name).split("\n") if line.strip()
-    ]
+    lines = [line for line in _tracked_text(revision, name).split("\n") if line.strip()]
     rows = [row for line in lines if (row := _saved_evaluation_row(line)) is not None]
     return {
         "revision": revision,
