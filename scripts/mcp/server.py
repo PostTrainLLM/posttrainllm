@@ -1525,6 +1525,23 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     return result if result.get("isError") else _tool_success(result)
 
 
+def _enable_native_model_check(cli: Path) -> None:
+    import native_model_check
+
+    def check(arguments: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return native_model_check.check(cli, arguments)
+        except native_model_check.CheckError as exc:
+            return _tool_error(str(exc))
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return _tool_error("Native model compatibility check failed.")
+
+    name = native_model_check.TOOL_NAME
+    TOOLS.append(native_model_check.TOOL)
+    TOOL_SCHEMAS[name] = native_model_check.TOOL["inputSchema"]
+    TOOL_HANDLERS[name] = check
+
+
 def _error_response(
     request_id: Any, code: int, message: str, data: Any = None
 ) -> dict[str, Any]:
@@ -1653,9 +1670,22 @@ def main() -> int:
         action="store_true",
         help="Expose the numeric evaluation receipts and recorded decisions in local run directories.",
     )
+    parser.add_argument(
+        "--native-model-check-cli",
+        type=Path,
+        metavar="ABSOLUTE_PATH",
+        help="Expose read-only compatibility checks through a trusted installed PostTrainLLM CLI.",
+    )
     options = parser.parse_args()
     local_factory_status = options.local_factory_status
     local_factory_scorecards = options.local_factory_scorecards
+    if options.native_model_check_cli is not None:
+        cli = options.native_model_check_cli.expanduser()
+        if not cli.is_absolute() or not cli.is_file() or not os.access(cli, os.X_OK):
+            parser.error(
+                "--native-model-check-cli requires an absolute executable path"
+            )
+        _enable_native_model_check(cli.resolve())
     for line in sys.stdin:
         request: Any = None
         try:
