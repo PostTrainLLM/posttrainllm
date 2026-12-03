@@ -59,7 +59,7 @@ class CheckError(ValueError):
     """A bounded diagnostic that can be returned to the MCP caller."""
 
 
-def _target_model(raw: str) -> tuple[str, str]:
+def _reference_segments(raw: str) -> list[str]:
     if any(ord(char) < 33 or ord(char) > 126 for char in raw):
         raise CheckError("Invalid model reference.")
     parsed = urlsplit(raw)
@@ -73,11 +73,15 @@ def _target_model(raw: str) -> tuple[str, str]:
             raise CheckError(
                 "Use an HTTPS Hugging Face model URL without query or fragment."
             )
-        segments = parsed.path.removeprefix("/").removesuffix("/").split("/")
-    else:
-        segments = raw.split("/")
-        if len(segments) != 2:
-            raise CheckError("Use an owner/repository model ID.")
+        return parsed.path.removeprefix("/").removesuffix("/").split("/")
+    segments = raw.split("/")
+    if len(segments) != 2:
+        raise CheckError("Use an owner/repository model ID.")
+    return segments
+
+
+def _target_model(raw: str) -> tuple[str, str]:
+    segments = _reference_segments(raw)
     if len(segments) < 2 or not all(
         REPO_SEGMENT.fullmatch(part) for part in segments[:2]
     ):
