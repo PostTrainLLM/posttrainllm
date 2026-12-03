@@ -207,7 +207,10 @@ let package = Package(
                 .product(name: "MLXRandom", package: "mlx-swift"),
             ]
         ),
-        .testTarget(name: "TinyGPTAppTests", dependencies: ["TinyGPTApp"]),
+        .testTarget(name: "TinyGPTAppTests", dependencies: [
+            "TinyGPTApp",
+            .product(name: "AppHealth", package: "app-health"),
+        ]),
         .testTarget(
             name: "TinyGPTIOTests",
             dependencies: ["TinyGPTIO"],
