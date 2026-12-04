@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 20
+DEFAULT_TOOL_COUNT = 21
 
 
 def _check_modern() -> None:
@@ -136,6 +136,7 @@ def _check_modern() -> None:
         "browse_saved_evaluations",
         "browse_gallery_catalog",
         "browse_playground_training_presets",
+        "prepare_kitchen_data",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
         "browse_inspirations",
@@ -343,6 +344,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "browser/public/gallery/manifest.json",
         "scripts/mcp/public-artifacts.json",
         "scripts/mcp/playground-training-presets.json",
+        "configs/llm-kitchen-lesson.json",
         "browser/src/data/inspiration-registry.json",
         "browser/src/data/mac-release-record.json",
     ):
@@ -370,6 +372,10 @@ def _replace_unpublished_evidence(root: Path) -> None:
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
     (root / "scripts/mcp/playground-training-presets.json").write_text(
         '{"schema_version":1,"cpu_probe_ms":10,"presets":[]}', encoding="utf-8"
+    )
+    (root / "configs/llm-kitchen-lesson.json").write_text(
+        '{"ingredients":[],"dinnerPrompt":"Unpublished","tasteResponses":{}}',
+        encoding="utf-8",
     )
     (root / "scripts/mcp/public-artifacts.json").write_text(
         '{"schema_version":1,"artifacts":[]}', encoding="utf-8"
@@ -482,6 +488,7 @@ def _check_evidence_snapshot() -> None:
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
+        _check_kitchen_data(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
         _check_public_artifacts(server, revision, meta)
@@ -546,6 +553,68 @@ def _check_playground_training_presets(
     assert gpu["preset"]["recommended_backend"] == "webgpu"
     assert gpu["preset"]["wasm_reference_seconds"] is None
     assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_kitchen_data(server: Path, revision: str, meta: object) -> None:
+    calls = [
+        {},
+        {
+            "ingredient_ids": [
+                "weather",
+                "broken",
+                "conversation",
+                "duplicate",
+                "explanation",
+            ]
+        },
+        {"ingredient_ids": ["broken"]},
+        {"preference": "b"},
+        {"preference": "a"},
+        {"ingredient_ids": "../private"},
+        {"ingredient_ids": ["../private"]},
+        {"ingredient_ids": ["explanation"], "preference": "a"},
+        {"preference": "x"},
+    ]
+    replies = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server, meta, [("prepare_kitchen_data", arguments) for arguments in calls]
+        )
+    ]
+    ingredients, batch, empty, preferred, alternative = [
+        reply["structuredContent"] for reply in replies[:5]
+    ]
+    assert len(ingredients["ingredients"]) == 7
+    assert all(
+        item["revision"] == revision
+        for item in (ingredients, batch, empty, preferred, alternative)
+    )
+    assert ingredients["source"].endswith(
+        f"/blob/{revision}/configs/llm-kitchen-lesson.json"
+    )
+    assert batch["selected"] == 5 and batch["kept"] == 3 and batch["duplicates"] == 1
+    assert batch["rejected"] == ["An imported recipe note"]
+    ingredient_text = {item["id"]: item["text"] for item in ingredients["ingredients"]}
+    expected = "\n\n".join(
+        ingredient_text[name] for name in ("explanation", "conversation", "weather")
+    )
+    assert "24°C" in expected
+    assert batch["download"]["filename"] == "llm-kitchen-batch.txt"
+    assert batch["download"]["text"] == expected
+    assert batch["token_count"] == len(expected.encode("utf-8"))
+    assert batch["token_preview"] == list(expected.encode("utf-8")[:64])
+    assert replies[1]["content"][1]["resource"]["text"] == expected
+    assert empty["token_count"] == 0 and empty["download"] is None
+    assert len(replies[2]["content"]) == 1
+    pair = json.loads(preferred["download"]["text"])
+    picked = json.loads(alternative["download"]["text"])
+    assert preferred["illustration"] is True and alternative["illustration"] is True
+    assert preferred["download"]["filename"] == "llm-kitchen-preference.jsonl"
+    assert preferred["download"]["text"].endswith("\n")
+    assert pair["chosen"] == picked["rejected"] == ingredients["taste_choices"]["b"]
+    assert pair["rejected"] == picked["chosen"] == ingredients["taste_choices"]["a"]
+    assert "Unpublished" not in json.dumps(replies)
+    assert all(reply["isError"] for reply in replies[5:])
 
 
 def _check_gallery_catalog(server: Path, revision: str, meta: object) -> None:

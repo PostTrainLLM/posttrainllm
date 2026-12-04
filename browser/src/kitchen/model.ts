@@ -1,55 +1,10 @@
 /** Kitchen lesson state: real data preparation, illustrative post-training.
  * Guide: docs/learn/llm-kitchen.md. Never performs model optimization.
  */
+import lesson from "../../../configs/llm-kitchen-lesson.json";
 import { encode } from "../tokenizer";
 
-export const dinnerPrompt =
-  "Suggest a three-ingredient dinner without dairy. Keep the answer brief.";
-
-export const ingredients = [
-  {
-    id: "explanation",
-    title: "Rice, beans and tomatoes",
-    text: "Cook rice, warm beans, and add chopped tomatoes. A three-ingredient dinner without dairy.",
-    keep: false,
-  },
-  {
-    id: "duplicate",
-    title: "Another recipe note",
-    text: "Cook rice, warm beans, and add chopped tomatoes. A three-ingredient dinner without dairy.",
-    keep: false,
-  },
-  {
-    id: "broken",
-    title: "An imported recipe note",
-    text: "Dinner\u0000\uFFFD",
-    keep: false,
-  },
-  {
-    id: "conversation",
-    title: "A dinner conversation",
-    text: "User: Suggest a three-ingredient dinner without dairy.\nAssistant: Make a bowl with rice, beans, and tomatoes. Cook, warm, and combine.",
-    keep: false,
-  },
-  {
-    id: "code",
-    title: "A recipe in code",
-    text: 'ingredients = ["rice", "beans", "tomatoes"]\nassert len(ingredients) == 3',
-    keep: false,
-  },
-  {
-    id: "dairy",
-    title: "Creamy rice with cheese",
-    text: "Cook rice with butter, then stir in cheese. A creamy three-ingredient dinner.",
-    keep: false,
-  },
-  {
-    id: "weather",
-    title: "Tomorrow’s forecast",
-    text: "Tomorrow: sunny, 24°C, with a light breeze. Rain is expected on Friday.",
-    keep: false,
-  },
-] as const;
+export const { dinnerPrompt, ingredients, tasteResponses } = lesson;
 
 export const checkpoints = [
   {
@@ -85,10 +40,6 @@ export const checkpoints = [
   },
 ] as const;
 
-export const tasteResponses = {
-  a: "Make creamy rice with cheese and beans.",
-  b: "Rice, beans, tomatoes: cook, warm, and combine. Dairy-free.",
-};
 export type TasteChoice = keyof typeof tasteResponses;
 
 export function preferencePair(choice: TasteChoice) {

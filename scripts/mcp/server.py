@@ -53,6 +53,8 @@ CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json
 GALLERY_MANIFEST = "browser/public/gallery/manifest.json"
 GALLERY_MANIFEST_URL = "https://posttrainllm.com/gallery/manifest.json"
 GALLERY_PLAYGROUND_URL = "https://posttrainllm.com/playground"
+KITCHEN_LESSON = "configs/llm-kitchen-lesson.json"
+KITCHEN_URL = "https://posttrainllm.com/articles/how-to-cook-an-llm"
 PLAYGROUND_TRAINING_PRESETS = "scripts/mcp/playground-training-presets.json"
 PLAYGROUND_TRAINING_SOURCE = "browser/src/sizing.ts"
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
@@ -132,7 +134,7 @@ SERVER_INFO = {"name": "posttrainllm-local", "version": "1.11.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
-    "Playground training presets, and published fine-tune report cards. "
+    "Playground training presets, Kitchen lesson data, and published fine-tune report cards. "
     "Summarize training logs and inference traces from caller-supplied payloads. "
     "Dossiers and evidence use the cached public origin/main revision."
 )
@@ -281,6 +283,33 @@ TOOLS = [
                 "benchmark_id": {"type": "string", "maxLength": 100},
                 "section": {"type": "string", "maxLength": 100},
                 **EVIDENCE_PAGE,
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "prepare_kitchen_data",
+        "description": (
+            "List the Kitchen lesson's public ingredients and tasting choices, or prepare its exact "
+            "UTF-8 training batch or illustrative preference file. Omit both inputs to list. "
+            "This does not run or control a model."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ingredient_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 7,
+                    "description": "Select the published ingredients by ID for a training batch.",
+                },
+                "preference": {
+                    "type": "string",
+                    "enum": ["a", "b"],
+                    "maxLength": 1,
+                    "description": "Export an illustrative preference pair from one tasting choice.",
+                },
             },
             "additionalProperties": False,
         },
@@ -831,6 +860,92 @@ def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
         if preset["id"] == preset_id:
             return {"preset": preset, **provenance}
     return _tool_error("Playground training preset not found.")
+
+
+def _prepare_kitchen_data(args: dict[str, Any]) -> dict[str, Any]:
+    if "ingredient_ids" in args and "preference" in args:
+        return _tool_error("Select ingredients or choose a preference in one call.")
+    revision = _public_revision()
+    lesson = json.loads(_tracked_text(revision, KITCHEN_LESSON))
+    ingredients = lesson["ingredients"]
+    result = {
+        "revision": revision,
+        "source": _source_link(revision, KITCHEN_LESSON),
+        "lesson_url": KITCHEN_URL,
+    }
+    if "preference" in args:
+        choice = args["preference"]
+        if choice not in ("a", "b"):
+            return _tool_error("Choose preference a or b from the Kitchen lesson.")
+        responses = lesson["tasteResponses"]
+        pair = {
+            "prompt": lesson["dinnerPrompt"],
+            "chosen": responses[choice],
+            "rejected": responses["b" if choice == "a" else "a"],
+        }
+        return {
+            **result,
+            "illustration": True,
+            "download": {
+                "filename": "llm-kitchen-preference.jsonl",
+                "mime_type": "application/x-ndjson",
+                "text": json.dumps(pair, ensure_ascii=False, separators=(",", ":"))
+                + "\n",
+            },
+        }
+    if "ingredient_ids" not in args:
+        return {
+            **result,
+            "ingredients": ingredients,
+            "prompt": lesson["dinnerPrompt"],
+            "taste_choices": lesson["tasteResponses"],
+        }
+
+    ids = args["ingredient_ids"]
+    known = {sample["id"] for sample in ingredients}
+    if (
+        not isinstance(ids, list)
+        or len(ids) > 7
+        or any(not isinstance(item, str) or item not in known for item in ids)
+    ):
+        return _tool_error("Use up to seven published Kitchen ingredient IDs.")
+
+    selected = [sample for sample in ingredients if sample["id"] in ids]
+    kept: dict[str, None] = {}
+    rejected = []
+    duplicates = 0
+    for sample in selected:
+        text = sample["text"].strip()
+        if not text or "\0" in text or "\ufffd" in text:
+            rejected.append(sample["title"])
+        elif text in kept:
+            duplicates += 1
+        else:
+            kept[text] = None
+    text = "\n\n".join(kept)
+    tokens = text.encode("utf-8")
+    if len(tokens) > 32_768:
+        return _tool_error(
+            "The prepared Kitchen batch exceeds the 32 KB handoff limit."
+        )
+    return {
+        **result,
+        "selected": len(selected),
+        "kept": len(kept),
+        "duplicates": duplicates,
+        "rejected": rejected,
+        "token_count": len(tokens),
+        "token_preview": list(tokens[:64]),
+        "download": (
+            {
+                "filename": "llm-kitchen-batch.txt",
+                "mime_type": "text/plain;charset=utf-8",
+                "text": text,
+            }
+            if text
+            else None
+        ),
+    }
 
 
 def _saved_evaluation_files(revision: str) -> dict[str, str]:
@@ -1758,6 +1873,7 @@ TOOL_HANDLERS = {
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
     "browse_playground_training_presets": _browse_playground_training_presets,
+    "prepare_kitchen_data": _prepare_kitchen_data,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
     "browse_inspirations": _browse_inspirations,
@@ -1802,7 +1918,21 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
         ):
             return _tool_error(f"Invalid value for {field}.")
     result = TOOL_HANDLERS[name](arguments)
-    return result if result.get("isError") else _tool_success(result)
+    if result.get("isError"):
+        return result
+    response = _tool_success(result)
+    if name == "prepare_kitchen_data" and (download := result.get("download")):
+        response["content"].append(
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": f"urn:posttrainllm:kitchen:{download['filename']}",
+                    "mimeType": download["mime_type"],
+                    "text": download["text"],
+                },
+            }
+        )
+    return response
 
 
 def _enable_native_cli_tools(cli: Path) -> None:

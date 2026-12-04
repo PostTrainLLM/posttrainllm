@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises twenty tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 21 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -30,7 +30,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises twenty tools by de
 - `browse_benchmarks`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
-- `browse_playground_training_presets`
+- `browse_playground_training_presets` and `prepare_kitchen_data`
 - `browse_public_artifacts`
 - `browse_inspirations`
 - `get_mac_release`
@@ -76,6 +76,14 @@ reference estimate does not measure the caller's machine or start a run.
 After changing the Playground presets, run
 `node scripts/mcp/generate-playground-training-presets.mjs` to refresh the
 snapshot from the sizing module.
+
+`prepare_kitchen_data` reads the published Kitchen lesson ingredients and two
+tasting choices from the same tracked source as the browser. Pass
+`ingredient_ids` for the cleaned UTF-8 batch with duplicate and rejection counts,
+token count, and a 64-token preview. Pass `preference` for the lesson's one-row
+JSONL illustration. Both exports return the browser's filename and content as
+an embedded MCP resource. These are data preparation steps and leave model
+weights unchanged.
 
 `browse_gallery_leaderboard` lists benchmark definitions from the downloadable
 gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
