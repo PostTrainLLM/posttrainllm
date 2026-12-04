@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import selectors
-import signal
-import subprocess
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
+
+import native_cli
 
 TOOL_NAME = "check_model_compatibility"
 MAX_OUTPUT_BYTES = 96_000
@@ -29,7 +26,6 @@ OVERRIDES = {
     "disk_gb": "--disk-gb",
     "macos": "--macos",
 }
-PROBE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 TOOL = {
     "name": TOOL_NAME,
     "description": (
@@ -115,43 +111,17 @@ def _override_arguments(arguments: dict[str, Any]) -> list[str]:
 
 
 def _read_report(command: list[str], cwd: Path) -> dict[str, Any]:
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    with subprocess.Popen(
-        command,
-        cwd=cwd,
-        env={"PATH": PROBE_PATH, "LANG": "en_US.UTF-8"},
-        stdin=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        start_new_session=True,
-    ) as process:
-        assert process.stdout is not None
-        output = bytearray()
-        try:
-            with selectors.DefaultSelector() as readable:
-                readable.register(process.stdout, selectors.EVENT_READ)
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not readable.select(remaining):
-                        raise CheckError("Native model compatibility check timed out.")
-                    block = os.read(process.stdout.fileno(), 8192)
-                    if not block:
-                        break
-                    output.extend(block)
-                    if len(output) > MAX_OUTPUT_BYTES:
-                        raise CheckError(
-                            "Native model compatibility report exceeded its output limit."
-                        )
-            if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
-                raise CheckError("Native model compatibility check failed.")
-            return json.loads(output)
-        finally:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
+    try:
+        output = native_cli.run(
+            command,
+            cwd,
+            label="Native model compatibility check",
+            timeout_seconds=TIMEOUT_SECONDS,
+            max_output_bytes=MAX_OUTPUT_BYTES,
+        )
+    except native_cli.NativeCLIError as exc:
+        raise CheckError(str(exc)) from exc
+    return json.loads(output)
 
 
 def _fields(value: dict[str, Any], keys: str) -> dict[str, Any]:

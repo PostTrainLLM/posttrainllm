@@ -1442,7 +1442,7 @@ print(json.dumps({
             [listing, *requests], SERVER, "--native-model-check-cli", str(cli)
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool_name in names and len(names) == DEFAULT_TOOL_COUNT + 1
+        assert tool_name in names
         assert all("structuredContent" in reply["result"] for reply in enabled[1:3]), (
             enabled[1:3]
         )
@@ -1533,6 +1533,107 @@ def _check_inference_trace_tool() -> None:
     assert all(reply.get("isError") is True for reply in results[2:])
 
 
+def _eval_compare_fixture_cli(cli: Path) -> None:
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        """import json, os, sys
+assert set(os.environ) <= {'PATH', 'LANG', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}
+assert sys.argv[1] == 'eval-compare' and sys.argv[3] == '--by' and len(sys.argv) == 5
+assert sys.argv[2].startswith('/dev/fd/')
+with open(sys.argv[2]) as supplied:
+    assert os.fstat(supplied.fileno()).st_nlink == 0
+    rows = [json.loads(line) for line in supplied]
+assert 'PRIVATE-' not in json.dumps(rows)
+assert all(not row['model_path'] and 'protocol' not in row for row in rows)
+assert rows[0]['pass_stats']['n'] == 2
+print(sys.argv[4], ' '.join(f"{row['score']:.3f}" for row in rows))
+""",
+        encoding="utf-8",
+    )
+    cli.chmod(0o700)
+
+
+def _check_native_eval_compare() -> None:
+    listing = _modern_requests()[1]
+    row = {
+        "model_name": "Lab",
+        "task": "fixture",
+        "metric": "accuracy",
+        "baseline": True,
+        "score": 0.60,
+        "n_examples": 20,
+        "model_step": 100,
+        "model_path": "PRIVATE-MODEL",
+        "run_id": "PRIVATE-ID",
+        "protocol": {"label": "PRIVATE-PROTOCOL"},
+        "pass_stats": {
+            "n": 2,
+            "trialScores": [0.55, 0.65],
+            "mean": 0.60,
+            "stdev": 0.07,
+            "stderr": 0.05,
+            "ci95Low": 0.50,
+            "ci95High": 0.70,
+        },
+    }
+    candidate = {**row, "baseline": False, "score": 0.75, "model_step": 200}
+    other = {**candidate, "model_name": "Other"}
+    primary, second = json.dumps(row), json.dumps(candidate)
+    calls = [
+        {"jsonl": primary, "second_jsonl": second},
+        {"jsonl": primary, "second_jsonl": second, "group_by": "task"},
+        {
+            "jsonl": f"{primary}\n{second}\n{json.dumps(other)}",
+            "group_by": "step",
+            "model": "Lab",
+        },
+        {"jsonl": primary, "second_jsonl": json.dumps(other), "group_by": "step"},
+        {"jsonl": primary, "second_jsonl": json.dumps({**row, "metric": "f1"})},
+        {"jsonl": primary, "group_by": "arbitrary-command"},
+        {"jsonl": primary, "model": "Lab"},
+        {"jsonl": "/private/results.jsonl"},
+        {"jsonl": primary, "input_path": "/private/results.jsonl"},
+        {"jsonl": f"{primary}\n" * 513},
+        {"jsonl": primary, "second_jsonl": "é" * 256_000},
+        {"jsonl": json.dumps({**row, "score": float("inf")})},
+    ]
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": index,
+            "method": "tools/call",
+            "_meta": listing["_meta"],
+            "params": {"name": "compare_eval_results", "arguments": args},
+        }
+        for index, args in enumerate(calls, start=60)
+    ]
+    assert _run_server([requests[0]])[0]["result"]["isError"] is True
+    if not Path("/dev/fd").is_dir():
+        return
+    with tempfile.TemporaryDirectory(prefix="posttrain-eval-compare-") as directory:
+        cli = Path(directory) / "posttrainllm-cli"
+        _eval_compare_fixture_cli(cli)
+        enabled = _run_server(
+            [listing, *requests], SERVER, "--native-model-check-cli", str(cli)
+        )
+        names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
+        assert {"check_model_compatibility", "compare_eval_results"} <= names
+        assert len(names) == DEFAULT_TOOL_COUNT + 2
+        replies = enabled[1:]
+    model, task, step = (reply["result"]["structuredContent"] for reply in replies[:3])
+    assert model == {
+        "group_by": "model",
+        "input_rows": 2,
+        "compared_rows": 2,
+        "report": "model 0.600 0.750",
+    }
+    assert task["report"] == "task 0.600 0.750"
+    assert step["input_rows"] == 3 and step["compared_rows"] == 2
+    assert step["report"] == "step 0.600 0.750"
+    assert all(reply["result"].get("isError") for reply in replies[3:])
+    assert "PRIVATE-" not in json.dumps(replies)
+
+
 def main() -> int:
     _check_modern()
     _check_current_protocol_envelope()
@@ -1542,6 +1643,7 @@ def main() -> int:
     _check_factory_runs()
     _check_factory_scorecards()
     _check_native_model_compatibility()
+    _check_native_eval_compare()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"

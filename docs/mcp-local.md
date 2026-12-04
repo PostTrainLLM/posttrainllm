@@ -136,6 +136,19 @@ the host Mac. Pass `chip`, `ram_gb`, `disk_gb`, or `macos` to check a manual
 configuration. The connector uses public metadata and bounded header reads,
 keeps tokens out of the child environment, and omits raw verification receipts.
 
+The same native CLI opt-in enables `compare_eval_results` when
+`/dev/fd` is available. Supply E0 evaluation rows in `jsonl` and optionally
+`second_jsonl`. Use `group_by` to choose `model`, `step`, or `task`.
+Step grouping requires a single model with checkpoints. Pass `model` to
+select one when the input contains several. Each task must use one metric
+within the comparison. The tool rejects invalid rows and limits the combined
+input to 512,000 UTF-8 bytes and 512 rows.
+
+The reply contains the native Eval Compare report and the input and compared
+row counts. Only the fields needed for the report reach the CLI through an
+anonymous file descriptor. The tool accepts JSONL text and runs no model,
+opens no caller-selected paths, and makes no changes to factory runs.
+
 Run `python3 scripts/mcp/smoke.py` and
 `node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
 synthetic log summaries, and evidence from the public revision.
