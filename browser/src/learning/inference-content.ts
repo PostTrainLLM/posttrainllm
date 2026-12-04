@@ -1,5 +1,5 @@
 import type { LearningUnit } from "./content";
-import { makeSession } from "./inference-session";
+import { makeSession } from "./inference-session.ts";
 
 export interface LessonSection {
   heading: string;

@@ -25,6 +25,7 @@ if (pythonFiles.length > 0) {
 //   evals/everyday-benchmark/      render_everyday_benchmark_report.py --check
 //   browser/public/tinygpt*.js    pinned Emscripten wasm-drift job
 //   scripts/mcp/public-artifacts.json  generate-public-artifacts.mjs --check
+//   scripts/mcp/learning-sessions.json  generate-learning-sessions.mjs --check
 const prettierFiles = changedFiles([
   ".js",
   ".mjs",
@@ -38,6 +39,7 @@ const prettierFiles = changedFiles([
     !file.startsWith("browser/public/report-cards/") &&
     !file.startsWith("evals/everyday-benchmark/") &&
     file !== "scripts/mcp/public-artifacts.json" &&
+    file !== "scripts/mcp/learning-sessions.json" &&
     !["browser/public/tinygpt.js", "browser/public/tinygpt64.js"].includes(
       file,
     ),

@@ -58,6 +58,7 @@ jobs:
         run: |
           node scripts/mcp/generate-public-artifacts.mjs --check
           node scripts/mcp/generate-playground-training-presets.mjs --check
+          node scripts/mcp/generate-learning-sessions.mjs --check
           python3 scripts/mcp/smoke.py
 
       - name: Verify local MCP stdio client

@@ -27,6 +27,8 @@ EXPERIMENT_ARCHIVE = ROOT / "docs/attempts.json"
 EXPERIMENTS_URL = "https://posttrainllm.com/experiments"
 STUDY_REGISTRY = "docs/studies/registry.json"
 LEARNING_ARTIFACT_REGISTRY = "docs/learn/artifact-journey.json"
+LEARNING_SESSION_REGISTRY = "scripts/mcp/learning-sessions.json"
+LEARNING_SESSION_WORKSPACE = "https://posttrainllm.com/learn/session"
 PUBLIC_ARTIFACT_REGISTRY = "scripts/mcp/public-artifacts.json"
 PUBLIC_ARTIFACT_SOURCE = "browser/src/artifacts.ts"
 PUBLIC_ARTIFACT_URL = "https://posttrainllm.com/artifacts"
@@ -189,6 +191,28 @@ TOOLS = [
                 }
             },
             "required": ["path_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_learning_sessions",
+        "description": (
+            "List the ready sessions in PostTrainLLM’s public learning workspace. "
+            "Pass a session ID for the lesson, exercise, mastery gate, and recall "
+            "prompts. Set include_solutions to true only when the learner wants "
+            "the public answer guide. The tool works with public lesson content."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "route_id": {
+                    "type": "string",
+                    "enum": ["ground-up", "inference-systems-13w"],
+                },
+                "session_id": {"type": "string"},
+                "include_solutions": {"type": "boolean", "default": False},
+            },
             "additionalProperties": False,
         },
     },
@@ -856,6 +880,60 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
         "revision": revision,
         **_excerpt(text, args),
     }
+
+
+def _browse_learning_sessions(args: dict[str, Any]) -> dict[str, Any]:
+    route_id = args.get("route_id")
+    session_id = args.get("session_id")
+    include_solutions = args.get("include_solutions", False)
+    if type(include_solutions) is not bool:
+        return _tool_error("Invalid value for include_solutions.")
+    if route_id not in (None, "ground-up", "inference-systems-13w"):
+        return _tool_error("Unknown learning route.")
+    if session_id is None and include_solutions:
+        return _tool_error("Select a session before requesting its answer guide.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, LEARNING_SESSION_REGISTRY))
+    summaries = []
+    for route in registry["routes"]:
+        if route_id is not None and route["id"] != route_id:
+            continue
+        workspace_url = f"{LEARNING_SESSION_WORKSPACE}?route={route['id']}"
+        source = _source_link(revision, route["source"])
+        sessions = route["sessions"]
+        if session_id is None:
+            summaries.append(
+                {
+                    "route_id": route["id"],
+                    "workspace_url": workspace_url,
+                    "source": source,
+                    "sessions": [
+                        {
+                            key: session[key]
+                            for key in ("id", "number", "title", "summary")
+                        }
+                        for session in sessions
+                    ],
+                }
+            )
+            continue
+        for session in sessions:
+            if session["id"] != session_id:
+                continue
+            lesson = dict(session)
+            if not include_solutions:
+                lesson.pop("answerGuide", None)
+                lesson.pop("diagnosticRepair", None)
+            return {
+                "route_id": route["id"],
+                "workspace_url": workspace_url,
+                "source": source,
+                "revision": revision,
+                "session": lesson,
+            }
+    if session_id is not None:
+        return _tool_error("Learning session not found in the requested route.")
+    return {"revision": revision, "routes": summaries}
 
 
 def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
@@ -1884,6 +1962,7 @@ TOOL_HANDLERS = {
     "get_recipe": _get_recipe,
     "list_learning_paths": _list_learning_paths,
     "get_learning_path": _get_learning_path,
+    "browse_learning_sessions": _browse_learning_sessions,
     "list_experiments": _list_experiments,
     "get_experiment": _get_experiment,
     "read_experiment_evidence": _read_experiment_evidence,
