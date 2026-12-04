@@ -72,6 +72,30 @@ MAX_EVIDENCE_BYTES = 1_000_000
 MAX_TRAIN_LOG_BYTES = 256_000
 MAX_TRAIN_LOG_LINES = 4096
 MAX_TRAIN_LOG_EVENTS = 1000
+MAX_INFERENCE_TRACE_BYTES = 512_000
+MAX_INFERENCE_TRACE_ROWS = 4096
+TRACE_BUDGET_MS = 100
+TRACE_SPAN_NAMES = frozenset(
+    {
+        "json_parse",
+        "render_prompt",
+        "render_cache_prefix",
+        "response_write",
+        "prefill_full",
+        "prompt_cache_load",
+        "prefill_tail",
+        "prefill_prefix",
+        "prompt_cache_save",
+        "tokenize_prompt",
+        "constraint_init",
+        "tokenizer_decode_final",
+    }
+)
+TRACE_TOKEN_TIMINGS = {
+    "modelMs": "model",
+    "constraintMs": "constraint",
+    "decodeMs": "decode",
+}
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_JSON_BYTES = 16_384
@@ -104,13 +128,13 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.9.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.10.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
     "Playground training presets, and published fine-tune report cards. "
-    "Summarize training logs only from "
-    "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
+    "Summarize training logs and inference traces from caller-supplied payloads. "
+    "Dossiers and evidence use the cached public origin/main revision."
 )
 
 TOOLS = [
@@ -399,6 +423,24 @@ TOOLS = [
                 }
             },
             "required": ["jsonl"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "summarize_inference_trace",
+        "description": (
+            "Summarize a caller-supplied PostTrainLLM InferenceTraceRecord JSON. "
+            "Returns the 100 ms budget, cache metadata, grouped stage timings, "
+            "and the slowest token timings from the Mac Trace view. "
+            "No file access, server startup, or model execution."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "trace_json": {"type": "string", "maxLength": MAX_INFERENCE_TRACE_BYTES}
+            },
+            "required": ["trace_json"],
             "additionalProperties": False,
         },
     },
@@ -1604,6 +1646,103 @@ def _summarize_training_log(args: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary}
 
 
+def _trace_count(value: Any) -> int:
+    if type(value) is not int or not 0 <= value <= 2**63 - 1:
+        raise ValueError
+    return value
+
+
+def _trace_milliseconds(value: Any) -> float:
+    if not _finite_number(value) or not 0 <= value <= 1_000_000_000:
+        raise ValueError
+    return float(value)
+
+
+def _trace_stages(spans: list[dict[str, Any]]) -> dict[str, float]:
+    stages: dict[str, float] = {}
+    for span in spans:
+        if not isinstance(span, dict) or not isinstance(span.get("name"), str):
+            raise ValueError
+        name = span["name"]
+        key = name if name in TRACE_SPAN_NAMES else "other"
+        stages[key] = stages.get(key, 0.0) + _trace_milliseconds(span.get("durationMs"))
+    return stages
+
+
+def _trace_tokens(tokens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    timings = []
+    indexes = set()
+    for token in tokens:
+        if not isinstance(token, dict):
+            raise ValueError
+        index = _trace_count(token.get("index"))
+        if index in indexes:
+            raise ValueError
+        indexes.add(index)
+        parts = {
+            f"{name}_ms": _trace_milliseconds(token.get(field))
+            for field, name in TRACE_TOKEN_TIMINGS.items()
+        }
+        timings.append({"index": index, **parts, "total_ms": sum(parts.values())})
+    return timings
+
+
+def _trace_summary(trace: Any) -> dict[str, Any]:
+    if not isinstance(trace, dict):
+        raise ValueError
+    cache, spans, tokens = (trace.get(key) for key in ("cache", "spans", "tokens"))
+    if (
+        not isinstance(cache, dict)
+        or type(cache.get("enabled")) is not bool
+        or type(cache.get("hit")) is not bool
+        or not isinstance(spans, list)
+        or not isinstance(tokens, list)
+        or len(spans) + len(tokens) > MAX_INFERENCE_TRACE_ROWS
+    ):
+        raise ValueError
+    total_ms = _trace_milliseconds(trace.get("totalMs"))
+    stages = _trace_stages(spans)
+    timings = _trace_tokens(tokens)
+    for name in TRACE_TOKEN_TIMINGS.values():
+        duration_ms = sum(token[f"{name}_ms"] for token in timings)
+        if duration_ms > 0:
+            stages[f"tokens.{name}"] = duration_ms
+    stage_order = sorted(stages.items(), key=lambda stage: (-stage[1], stage[0]))
+    token_order = sorted(
+        timings, key=lambda token: (-token["total_ms"], token["index"])
+    )
+    return {
+        "total_ms": total_ms,
+        "prompt_tokens": _trace_count(trace.get("promptTokens")),
+        "generated_tokens": _trace_count(trace.get("generatedTokens")),
+        "cache": {
+            "enabled": cache["enabled"],
+            "hit": cache["hit"],
+            "prefix_tokens": _trace_count(cache.get("prefixTokens")),
+        },
+        "budget_ms": TRACE_BUDGET_MS,
+        "over_budget_ms": max(0.0, total_ms - TRACE_BUDGET_MS),
+        "stages": [
+            {"name": name, "duration_ms": duration_ms}
+            for name, duration_ms in stage_order
+        ],
+        "token_timing_count": len(timings),
+        "slowest_tokens": token_order[:12],
+    }
+
+
+def _summarize_inference_trace(args: dict[str, Any]) -> dict[str, Any]:
+    error = "Invalid or oversized PostTrainLLM inference trace."
+    try:
+        raw = args["trace_json"].encode("utf-8")
+        if len(raw) > MAX_INFERENCE_TRACE_BYTES or _has_excessive_json_depth(raw):
+            return _tool_error(error)
+        summary = _trace_summary(json.loads(raw))
+    except ValueError:
+        return _tool_error(error)
+    return {"summary": summary}
+
+
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
@@ -1625,6 +1764,7 @@ TOOL_HANDLERS = {
     "get_mac_release": _get_mac_release,
     "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
+    "summarize_inference_trace": _summarize_inference_trace,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
     "get_factory_run_scorecard": _get_factory_run_scorecard,

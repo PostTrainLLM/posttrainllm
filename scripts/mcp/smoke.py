@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 19
+DEFAULT_TOOL_COUNT = 20
 
 
 def _check_modern() -> None:
@@ -142,6 +142,7 @@ def _check_modern() -> None:
         "get_mac_release",
         "browse_report_cards",
         "summarize_training_log",
+        "summarize_inference_trace",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -1464,10 +1465,79 @@ print(json.dumps({
             native_model_check.TIMEOUT_SECONDS = timeout
 
 
+def _check_inference_trace_tool() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    span = {"name": "prefill_full", "startMs": 0, "durationMs": 18.5}
+    token = {"index": 0, "modelMs": 4, "constraintMs": 1, "decodeMs": 0.5}
+    trace = {
+        "totalMs": 125.25,
+        "promptTokens": 70,
+        "generatedTokens": 14,
+        "cache": {"enabled": True, "hit": False, "prefixTokens": 0},
+        "spans": [
+            span,
+            {**span, "durationMs": 3.5},
+            {**span, "name": "PRIVATE-SPAN-NAME", "durationMs": 8},
+        ],
+        "tokens": [{**token, "index": index, "modelMs": index} for index in range(14)],
+        "requestId": "PRIVATE-REQUEST",
+        "model": "PRIVATE-MODEL",
+        "route": "PRIVATE-ROUTE",
+    }
+    empty = {**trace, "totalMs": 100, "spans": [], "tokens": [], "generatedTokens": 0}
+    invalid = [
+        {**trace, "totalMs": float("inf")},
+        {**trace, "promptTokens": True},
+        {**trace, "tokens": [token, token]},
+        {**trace, "tokens": [{**token, "constraintMs": -1}]},
+        {**trace, "spans": [span] * 4097},
+    ]
+    tool = "summarize_inference_trace"
+    calls = [
+        (tool, {"trace_json": json.dumps(item)}) for item in [trace, empty, *invalid]
+    ]
+    calls += [
+        (tool, {"trace_json": "/private/trace.json"}),
+        (tool, {"trace_json": "é" * 256_001}),
+        (tool, {"trace_json": "[" * 80 + "]" * 80}),
+        (tool, {"trace_json": json.dumps(trace), "path": "/private/trace.json"}),
+    ]
+    results = [
+        response["result"] for response in _call_snapshot_tools(SERVER, meta, calls)
+    ]
+    summary = results[0]["structuredContent"]["summary"]
+    assert summary["budget_ms"] == 100 and summary["over_budget_ms"] == 25.25
+    assert summary["cache"] == {"enabled": True, "hit": False, "prefix_tokens": 0}
+    assert summary["prompt_tokens"] == 70 and summary["generated_tokens"] == 14
+    assert summary["stages"] == [
+        {"name": "tokens.model", "duration_ms": 91},
+        {"name": "prefill_full", "duration_ms": 22},
+        {"name": "tokens.constraint", "duration_ms": 14},
+        {"name": "other", "duration_ms": 8},
+        {"name": "tokens.decode", "duration_ms": 7},
+    ]
+    slow = summary["slowest_tokens"]
+    assert summary["token_timing_count"] == 14
+    assert [token["index"] for token in slow] == list(range(13, 1, -1))
+    assert slow[0] == {
+        "index": 13,
+        "model_ms": 13,
+        "constraint_ms": 1,
+        "decode_ms": 0.5,
+        "total_ms": 14.5,
+    }
+    assert "PRIVATE-" not in json.dumps(results)
+    empty_summary = results[1]["structuredContent"]["summary"]
+    assert empty_summary["token_timing_count"] == empty_summary["over_budget_ms"] == 0
+    assert empty_summary["stages"] == empty_summary["slowest_tokens"] == []
+    assert all(reply.get("isError") is True for reply in results[2:])
+
+
 def main() -> int:
     _check_modern()
     _check_current_protocol_envelope()
     _check_training_log_tool()
+    _check_inference_trace_tool()
     _check_legacy()
     _check_factory_runs()
     _check_factory_scorecards()
