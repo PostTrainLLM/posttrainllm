@@ -128,7 +128,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.10.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.11.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -1805,21 +1805,38 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     return result if result.get("isError") else _tool_success(result)
 
 
-def _enable_native_model_check(cli: Path) -> None:
+def _enable_native_cli_tools(cli: Path) -> None:
+    import native_cli
+    import native_eval_compare
     import native_model_check
 
-    def check(arguments: dict[str, Any]) -> dict[str, Any]:
-        try:
-            return native_model_check.check(cli, arguments)
-        except native_model_check.CheckError as exc:
-            return _tool_error(str(exc))
-        except (ValueError, OSError, subprocess.SubprocessError):
-            return _tool_error("Native model compatibility check failed.")
+    def register(tool, execute, error_type, failure):
+        def call(arguments: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return execute(cli, arguments)
+            except (error_type, native_cli.NativeCLIError) as exc:
+                return _tool_error(str(exc))
+            except (ValueError, OSError, subprocess.SubprocessError):
+                return _tool_error(failure)
 
-    name = native_model_check.TOOL_NAME
-    TOOLS.append(native_model_check.TOOL)
-    TOOL_SCHEMAS[name] = native_model_check.TOOL["inputSchema"]
-    TOOL_HANDLERS[name] = check
+        name = tool["name"]
+        TOOLS.append(tool)
+        TOOL_SCHEMAS[name] = tool["inputSchema"]
+        TOOL_HANDLERS[name] = call
+
+    register(
+        native_model_check.TOOL,
+        native_model_check.check,
+        native_model_check.CheckError,
+        "Native model compatibility check failed.",
+    )
+    if Path("/dev/fd").is_dir():
+        register(
+            native_eval_compare.TOOL,
+            native_eval_compare.compare,
+            native_eval_compare.EvalCompareError,
+            "Native evaluation comparison failed.",
+        )
 
 
 def _error_response(
@@ -1968,7 +1985,7 @@ def main() -> int:
         "--native-model-check-cli",
         type=Path,
         metavar="ABSOLUTE_PATH",
-        help="Expose read-only compatibility checks through a trusted installed PostTrainLLM CLI.",
+        help="Expose read-only native tools through a trusted installed PostTrainLLM CLI.",
     )
     options = parser.parse_args()
     local_factory_status = options.local_factory_status
@@ -1979,7 +1996,7 @@ def main() -> int:
             parser.error(
                 "--native-model-check-cli requires an absolute executable path"
             )
-        _enable_native_model_check(cli.resolve())
+        _enable_native_cli_tools(cli.resolve())
     for line in sys.stdin:
         request: Any = None
         try:
