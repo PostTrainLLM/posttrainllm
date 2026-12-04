@@ -107,6 +107,60 @@ TRACE_TOKEN_TIMINGS = {
     "constraintMs": "constraint",
     "decodeMs": "decode",
 }
+MAX_SAE_TIMELINE_BYTES = 256_000
+MAX_SAE_TIMELINE_LINES = 4096
+MAX_LAYER_GROUPS = 128
+MAX_LAYERS_PER_GROUP = 64
+MAX_SAE_SAFE_COUNT = 2**53 - 1
+SAE_TIMELINE_URL = "https://posttrainllm.com/sae-timeline"
+SAE_REQUIRED_FIELDS = frozenset(
+    {
+        "step",
+        "d_model",
+        "d_features",
+        "mse",
+        "l0_per_sample",
+        "l0_frac",
+        "sae_path",
+        "ckpt_path",
+    }
+)
+
+SAE_TIMELINE_TOOL = {
+    "name": "summarize_sae_timeline",
+    "description": (
+        "Read caller-supplied PostTrainLLM SAE timeline JSONL and return the browser "
+        "viewer's checkpoint reconstruction error and sparse-feature activity, grouped "
+        "by layer. Omit layer_group for all groups. Use next_offset for more rows. "
+        "Returns numeric results without sidecar or checkpoint paths."
+    ),
+    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "jsonl": {
+                "type": "string",
+                "maxLength": MAX_SAE_TIMELINE_BYTES,
+                "description": "Caller-supplied UTF-8 JSONL from posttrainllm experimental sae --timeline-out.",
+            },
+            "layer_group": {
+                "type": "string",
+                "maxLength": MAX_LAYERS_PER_GROUP * 17,
+                "description": "Exact comma-separated group ID returned by this tool, in artifact order.",
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": MAX_SAE_TIMELINE_LINES,
+                "default": 0,
+            },
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+        },
+        "required": ["jsonl"],
+        "additionalProperties": False,
+    },
+}
+
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_JSON_BYTES = 16_384
@@ -139,12 +193,12 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.11.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.12.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
     "Playground training presets, Kitchen lesson data, and published fine-tune report cards. "
-    "Summarize training logs and inference traces from caller-supplied payloads. "
+    "Summarize training logs, SAE timelines, and inference traces from caller-supplied payloads. "
     "Dossiers and evidence use the cached public origin/main revision."
 )
 
@@ -546,6 +600,7 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    SAE_TIMELINE_TOOL,
     {
         "name": "list_factory_runs",
         "description": (
@@ -2069,6 +2124,112 @@ def _summarize_inference_trace(args: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary}
 
 
+def _sae_number(value: Any) -> float:
+    if type(value) not in (int, float, str):
+        raise ValueError
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ValueError from error
+    if not math.isfinite(result):
+        raise ValueError
+    return result
+
+
+def _sae_count(value: Any) -> int:
+    result = _sae_number(value)
+    if not result.is_integer() or not 0 <= result <= MAX_SAE_SAFE_COUNT:
+        raise ValueError
+    return int(result)
+
+
+def _sae_metric_row(line: str) -> dict[str, Any]:
+    value = json.loads(line)
+    if not isinstance(value, dict) or not SAE_REQUIRED_FIELDS <= value.keys():
+        raise ValueError
+    raw_layers = value.get("layers") or [value.get("layer", 0)]
+    if not isinstance(raw_layers, list) or len(raw_layers) > MAX_LAYERS_PER_GROUP:
+        raise ValueError
+    return {
+        "step": _sae_count(value["step"]),
+        "layers": [_sae_count(layer) for layer in raw_layers],
+        "d_model": _sae_count(value["d_model"]),
+        "d_features": _sae_count(value["d_features"]),
+        "mse": _sae_number(value["mse"]),
+        "l0_per_sample": _sae_number(value["l0_per_sample"]),
+        "l0_frac": _sae_number(value["l0_frac"]),
+    }
+
+
+def _sae_timeline_summary(
+    jsonl: str, group_id: str | None, offset: int, limit: int
+) -> dict[str, Any]:
+    lines = jsonl.split("\n")
+    if len(lines) > MAX_SAE_TIMELINE_LINES:
+        raise ValueError("The SAE timeline has too many lines.")
+    timeline: list[dict[str, Any]] = []
+    skipped = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = _sae_metric_row(line)
+        except (ValueError, RecursionError):
+            skipped += 1
+            continue
+        timeline.append(row)
+    timeline.sort(key=lambda row: row["step"])
+
+    groups: dict[tuple[int, ...], list[dict[str, Any]]] = {}
+    for row in timeline:
+        layers = tuple(row["layers"])
+        groups.setdefault(layers, []).append(row)
+        if len(groups) > MAX_LAYER_GROUPS:
+            raise ValueError("The SAE timeline has too many layer groups.")
+
+    ordered = {",".join(map(str, layers)): groups[layers] for layers in sorted(groups)}
+    if group_id is not None and group_id not in ordered:
+        raise ValueError("That SAE layer group is absent from the supplied timeline.")
+    rows = timeline if group_id is None else ordered[group_id]
+    end = offset + limit
+    return {
+        "source": SAE_TIMELINE_URL,
+        "row_count": len(timeline),
+        "skipped_rows": skipped,
+        "groups": [
+            {
+                "id": group,
+                "row_count": len(items),
+                "first_step": items[0]["step"],
+                "last_step": items[-1]["step"],
+            }
+            for group, items in ordered.items()
+        ],
+        "selected_group": group_id,
+        "latest": rows[-1] if rows else None,
+        "rows": rows[offset:end],
+        "next_offset": end if end < len(rows) else None,
+    }
+
+
+def _summarize_sae_timeline(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        raw = args["jsonl"].encode("utf-8")
+    except UnicodeError:
+        return _tool_error("Provide a UTF-8 SAE timeline.")
+    if len(raw) > MAX_SAE_TIMELINE_BYTES or _has_excessive_json_depth(raw):
+        return _tool_error("The SAE timeline exceeds the input limit.")
+    try:
+        return _sae_timeline_summary(
+            args["jsonl"],
+            args.get("layer_group"),
+            args.get("offset", 0),
+            args.get("limit", 50),
+        )
+    except ValueError as error:
+        return _tool_error(str(error))
+
+
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
@@ -2094,6 +2255,7 @@ TOOL_HANDLERS = {
     "summarize_training_log": _summarize_training_log,
     "compare_training_logs": _compare_training_logs,
     "summarize_inference_trace": _summarize_inference_trace,
+    "summarize_sae_timeline": _summarize_sae_timeline,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
     "get_factory_run_scorecard": _get_factory_run_scorecard,

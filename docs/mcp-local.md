@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 23 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 24 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
@@ -37,6 +37,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises 23 tools by defaul
 - `browse_report_cards`
 - `summarize_training_log` and `compare_training_logs`
 - `summarize_inference_trace`
+- `summarize_sae_timeline`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -129,6 +130,14 @@ up to twelve slowest token timings. The tool accepts up to 512,000 UTF-8
 bytes and 4,096 combined stage and token rows. Unknown stage names appear
 as `other`. Request IDs, model names, route text, and unrecognized fields
 are omitted. The server reads only the supplied JSON and runs no model.
+
+`summarize_sae_timeline` reads JSONL supplied by the caller from the
+experimental `sae --timeline-out` command. It returns the browser viewer's
+checkpoint numbers, reconstruction MSE, active features per sample, and
+active-feature fractions across all layer groups. Pick an exact `layer_group`
+to filter, and follow `next_offset` for longer timelines. The result includes a
+latest-checkpoint summary for the returned scope and omits checkpoint paths and
+SAE sidecar paths.
 
 To use the Runs hub lifecycle view, add `--local-factory-status` to the local
 client's arguments after the server path. This enables `list_factory_runs`

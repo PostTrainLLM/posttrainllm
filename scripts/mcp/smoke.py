@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 23
+DEFAULT_TOOL_COUNT = 24
 
 
 def _check_modern() -> None:
@@ -146,6 +146,7 @@ def _check_modern() -> None:
         "summarize_training_log",
         "compare_training_logs",
         "summarize_inference_trace",
+        "summarize_sae_timeline",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
