@@ -76,6 +76,13 @@ MAX_EVIDENCE_BYTES = 1_000_000
 MAX_TRAIN_LOG_BYTES = 256_000
 MAX_TRAIN_LOG_LINES = 4096
 MAX_TRAIN_LOG_EVENTS = 1000
+MAX_TRAIN_LOG_COMPARISON_RUNS = 8
+TRAIN_LOG_COMPARISON_METRICS = {
+    "loss": "loss_series",
+    "learning_rate": "learning_rate_series",
+    "validation_loss": "validation_loss_series",
+    "step_rate": "step_rate_series",
+}
 MAX_INFERENCE_TRACE_BYTES = 512_000
 MAX_INFERENCE_TRACE_ROWS = 4096
 TRACE_BUDGET_MS = 100
@@ -476,6 +483,48 @@ TOOLS = [
                 }
             },
             "required": ["jsonl"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "compare_training_logs",
+        "description": (
+            "Overlay two to eight caller-supplied PostTrainLLM TrainLog JSONL runs by "
+            "step for loss, learning rate, validation loss, or step rate. Returns "
+            "ordered numeric values, missing samples as null, and loss-spike markers. "
+            "Uses the last numeric observation for each metric and step. "
+            "Use next_offset for more steps."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "logs": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": MAX_TRAIN_LOG_BYTES},
+                    "minItems": 2,
+                    "maxItems": MAX_TRAIN_LOG_COMPARISON_RUNS,
+                    "description": "Run JSONL in comparison order; up to 256,000 UTF-8 bytes combined.",
+                },
+                "metric": {
+                    "type": "string",
+                    "enum": list(TRAIN_LOG_COMPARISON_METRICS),
+                    "default": "loss",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_TRAIN_LOG_EVENTS * MAX_TRAIN_LOG_COMPARISON_RUNS,
+                    "default": 0,
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 50,
+                },
+            },
+            "required": ["logs"],
             "additionalProperties": False,
         },
     },
@@ -1859,6 +1908,70 @@ def _summarize_training_log(args: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary}
 
 
+def _comparison_training_runs(logs: Any) -> list[dict[str, Any]]:
+    if (
+        not isinstance(logs, list)
+        or not 2 <= len(logs) <= MAX_TRAIN_LOG_COMPARISON_RUNS
+        or any(not isinstance(log, str) for log in logs)
+    ):
+        raise ValueError
+    if sum(len(log.encode("utf-8")) for log in logs) > MAX_TRAIN_LOG_BYTES:
+        raise ValueError
+    results = []
+    for log in logs:
+        parsed = _summarize_training_log({"jsonl": log})
+        if "summary" not in parsed:
+            raise ValueError
+        results.append(parsed["summary"])
+    return results
+
+
+def _compare_training_logs(args: dict[str, Any]) -> dict[str, Any]:
+    metric = args.get("metric", "loss")
+    if metric not in TRAIN_LOG_COMPARISON_METRICS:
+        return _tool_error("Unknown training log metric.")
+    try:
+        runs = _comparison_training_runs(args["logs"])
+    except ValueError:
+        return _training_log_error()
+
+    field = TRAIN_LOG_COMPARISON_METRICS[metric]
+    series = [{point["step"]: point["value"] for point in run[field]} for run in runs]
+    spikes = [set(run["spike_steps"]) for run in runs] if metric == "loss" else []
+    step_sets = [set(points) for points in series]
+    steps = sorted(set.union(*step_sets))
+    offset = args.get("offset", 0)
+    end = min(len(steps), offset + args.get("limit", 50))
+    return {
+        "metric": metric,
+        "runs": [
+            {
+                "run": index,
+                "status": run["status"],
+                "event_counts": run["event_counts"],
+                "observed_steps": len(points),
+            }
+            for index, (run, points) in enumerate(zip(runs, series), start=1)
+        ],
+        "rows": [
+            {
+                "step": step,
+                "values": [points.get(step) for points in series],
+                "spike_runs": [
+                    index
+                    for index, marked in enumerate(spikes, start=1)
+                    if step in marked
+                ],
+            }
+            for step in steps[offset:end]
+        ],
+        "total_steps": len(steps),
+        "shared_steps": len(set.intersection(*step_sets)),
+        "next_offset": end if end < len(steps) else None,
+        "provenance": runs[0]["provenance"],
+    }
+
+
 def _trace_count(value: Any) -> int:
     if type(value) is not int or not 0 <= value <= 2**63 - 1:
         raise ValueError
@@ -1979,6 +2092,7 @@ TOOL_HANDLERS = {
     "get_mac_release": _get_mac_release,
     "browse_report_cards": _browse_report_cards,
     "summarize_training_log": _summarize_training_log,
+    "compare_training_logs": _compare_training_logs,
     "summarize_inference_trace": _summarize_inference_trace,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
