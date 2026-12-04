@@ -785,7 +785,7 @@ def _public_revision() -> str:
     return _git("rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
 
 
-def _tracked_text(revision: str, name: str) -> str:
+def _tracked_blob(revision: str, name: str, max_bytes: int) -> bytes:
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or str(path) != name:
         raise ValueError("Evidence path is not repository relative")
@@ -800,9 +800,13 @@ def _tracked_text(revision: str, name: str) -> str:
     if mode not in {b"100644", b"100755"} or kind != b"blob":
         raise ValueError("Published source is not a regular file")
     blob = object_id.decode("ascii")
-    if int(_git("cat-file", "-s", blob)) > MAX_EVIDENCE_BYTES:
+    if int(_git("cat-file", "-s", blob)) > max_bytes:
         raise ValueError("Published source exceeds the evidence size limit")
-    return _git("cat-file", "blob", blob).decode("utf-8")
+    return _git("cat-file", "blob", blob)
+
+
+def _tracked_text(revision: str, name: str) -> str:
+    return _tracked_blob(revision, name, MAX_EVIDENCE_BYTES).decode("utf-8")
 
 
 def _source_link(revision: str, entry: str) -> str:
@@ -2138,7 +2142,39 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     )
 
 
-def _enable_native_cli_tools(cli: Path) -> None:
+def _sample_gallery_model(cli: Path, args: dict[str, Any]) -> dict[str, Any]:
+    import native_gallery_sample
+
+    model_id, request = native_gallery_sample.parse_request(args)
+    revision = _public_revision()
+    manifest = json.loads(_tracked_text(revision, GALLERY_MANIFEST))
+    model = _find(manifest["models"], model_id)
+    filename = model_id + ".bin"
+    if (
+        model is None
+        or model.get("file") != filename
+        or model.get("url")
+        or type(model.get("fileBytes")) is not int
+        or not 0 < model["fileBytes"] <= native_gallery_sample.MAX_MODEL_BYTES
+    ):
+        raise native_gallery_sample.SampleError(
+            "No bundled gallery model matches that ID."
+        )
+    model_path = f"browser/public/gallery/{filename}"
+    model_bytes = _tracked_blob(revision, model_path, model["fileBytes"])
+    if len(model_bytes) != model["fileBytes"]:
+        raise native_gallery_sample.SampleError(
+            "The bundled model does not match its gallery entry."
+        )
+    return {
+        **native_gallery_sample.sample(cli, filename, model_bytes, request),
+        "model_id": model_id,
+        "revision": revision,
+        "source": _source_link(revision, model_path),
+    }
+
+
+def _enable_native_cli_tools(cli: Path, *, gallery_sampling: bool = False) -> None:
     import native_cli
     import native_eval_compare
     import native_eval_gate
@@ -2176,6 +2212,15 @@ def _enable_native_cli_tools(cli: Path) -> None:
             native_eval_compare.compare,
             native_eval_compare.EvalCompareError,
             "Native evaluation comparison failed.",
+        )
+    if gallery_sampling:
+        import native_gallery_sample
+
+        register(
+            native_gallery_sample.TOOL,
+            _sample_gallery_model,
+            native_gallery_sample.SampleError,
+            "Native gallery sampling failed.",
         )
 
 
@@ -2327,7 +2372,14 @@ def main() -> int:
         metavar="ABSOLUTE_PATH",
         help="Expose read-only native tools through a trusted installed PostTrainLLM CLI.",
     )
+    parser.add_argument(
+        "--native-gallery-sampling",
+        action="store_true",
+        help="Enable local gallery generation with a CLI that supports sample --json-stdin.",
+    )
     options = parser.parse_args()
+    if options.native_gallery_sampling and options.native_model_check_cli is None:
+        parser.error("--native-gallery-sampling requires --native-model-check-cli")
     local_factory_status = options.local_factory_status
     local_factory_scorecards = options.local_factory_scorecards
     if options.native_model_check_cli is not None:
@@ -2336,7 +2388,9 @@ def main() -> int:
             parser.error(
                 "--native-model-check-cli requires an absolute executable path"
             )
-        _enable_native_cli_tools(cli.resolve())
+        _enable_native_cli_tools(
+            cli.resolve(), gallery_sampling=options.native_gallery_sampling
+        )
     for line in sys.stdin:
         request: Any = None
         try:

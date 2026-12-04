@@ -1942,6 +1942,142 @@ sys.exit(0 if passed else 1)
     assert "PRIVATE-" not in json.dumps(replies)
 
 
+def _seed_gallery_sample_fixture(root: Path) -> tuple[Path, str]:
+    server = root / "scripts/mcp/server.py"
+    server.parent.mkdir(parents=True)
+    for source in SERVER.parent.glob("*.py"):
+        target = server.parent / source.name
+        target.write_bytes(source.read_bytes())
+
+    gallery = root / "browser/public/gallery"
+    gallery.mkdir(parents=True)
+    weights = b"committed fixture"
+    model = gallery / "fixture.bin"
+    model.write_bytes(weights)
+    (gallery / "manifest.json").write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "id": "fixture",
+                        "file": model.name,
+                        "fileBytes": len(weights),
+                    },
+                    {
+                        "id": "remote",
+                        "file": "remote.bin",
+                        "fileBytes": len(weights),
+                        "url": "https://example.invalid/remote",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(root), *args], stderr=subprocess.DEVNULL, text=True
+        ).strip()
+
+    git("init")
+    git(
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/PostTrainLLM/posttrainllm.git",
+    )
+    git("config", "user.email", "fixture@example.com")
+    git("config", "user.name", "Gallery sample fixture")
+    git("add", ".")
+    git("commit", "-m", "Published gallery fixture")
+    revision = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", revision)
+    model.write_bytes(b"different dirty weights")
+    return server, revision
+
+
+def _write_gallery_sample_fixture_cli(cli: Path) -> None:
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        """import json, os, stat, sys
+from pathlib import Path
+assert set(os.environ) <= {'PATH', 'LANG', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}
+assert sys.argv[1] == 'sample' and sys.argv[3:] == ['--json-stdin', '--temperature', '0']
+assert stat.S_ISSOCK(os.fstat(0).st_mode)
+assert Path(sys.argv[2]).read_bytes() == b'committed fixture'
+request = json.load(sys.stdin)
+assert request['prompt'] in {'PRIVATE-PROMPT', 'invalid native output'}
+assert request['prompt'] not in ' '.join(sys.argv)
+assert request['max_tokens'] == 4
+if request['prompt'] == 'invalid native output':
+    print('PRIVATE-DIAGNOSTIC')
+else:
+    print(json.dumps({'text': 'test', 'generated_tokens': 4, 'private': request['prompt']}))
+""",
+        encoding="utf-8",
+    )
+    cli.chmod(0o700)
+
+
+def _check_native_gallery_sample() -> None:
+    with tempfile.TemporaryDirectory(
+        prefix="posttrain-gallery-sample-test-"
+    ) as directory:
+        root = Path(directory)
+        server, revision = _seed_gallery_sample_fixture(root)
+        cli = root / "trusted-cli"
+        _write_gallery_sample_fixture_cli(cli)
+
+        listing = _modern_requests()[1]
+        known = {"model_id": "fixture", "prompt": "PRIVATE-PROMPT", "max_tokens": 4}
+        cases = [
+            known,
+            {**known, "model_id": "../fixture"},
+            {**known, "model_id": "remote"},
+            {**known, "max_tokens": 65},
+            {**known, "prompt": "é" * 257},
+            {**known, "path": "runs/private"},
+            {**known, "prompt": "invalid native output"},
+        ]
+        calls = [
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "_meta": listing["_meta"],
+                "params": {"name": "sample_gallery_model", "arguments": arguments},
+            }
+            for index, arguments in enumerate(cases, start=91)
+        ]
+        cli_args = ("--native-model-check-cli", str(cli))
+        disabled = _run_server([listing, calls[0]], server, *cli_args)
+        assert "sample_gallery_model" not in {
+            t["name"] for t in disabled[0]["result"]["tools"]
+        }
+        assert disabled[1]["result"]["isError"] is True
+        result = _run_server(
+            [listing, *calls], server, *cli_args, "--native-gallery-sampling"
+        )
+        exposed = [
+            t
+            for t in result[0]["result"]["tools"]
+            if t["name"] == "sample_gallery_model"
+        ]
+        assert len(exposed) == 1 and exposed[0]["annotations"]["readOnlyHint"] is True
+        assert not result[1]["result"].get("isError"), result[1]["result"]
+        success = result[1]["result"]["structuredContent"]
+        assert success == {
+            "model_id": "fixture",
+            "text": "test",
+            "generated_tokens": 4,
+            "revision": revision,
+            "source": f"https://github.com/PostTrainLLM/posttrainllm/blob/{revision}/browser/public/gallery/fixture.bin",
+        }
+        assert all(reply["result"]["isError"] for reply in result[2:])
+        assert "PRIVATE-" not in json.dumps(result)
+
+
 def main() -> int:
     _check_modern()
     _check_current_protocol_envelope()
@@ -1954,6 +2090,7 @@ def main() -> int:
     _check_native_model_compatibility()
     _check_native_eval_compare()
     _check_native_eval_gate()
+    _check_native_gallery_sample()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"

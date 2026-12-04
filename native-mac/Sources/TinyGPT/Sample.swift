@@ -10,10 +10,32 @@ import TinyGPTModel
 /// run here on Metal at native speeds.
 /// Lifecycle sidecars are validated before model or adapter bytes are loaded.
 enum Sample {
+    private struct MachineRequest: Decodable {
+        let prompt: String
+        let maxTokens: Int
+
+        enum CodingKeys: String, CodingKey {
+            case prompt
+            case maxTokens = "max_tokens"
+        }
+    }
+
+    private struct MachineResult: Encodable {
+        let text: String
+        let generatedTokens: Int
+
+        enum CodingKeys: String, CodingKey {
+            case text
+            case generatedTokens = "generated_tokens"
+        }
+    }
+
     static func run(args: [String]) {
         var path: String?
         var prompt = "ROMEO:"
         var maxTokens = 200
+        var machineMode = false
+        var usedTextOptions = false
         var temperature: Float = 0.8
         var useKVCache = true
         var loraPaths: [String] = []
@@ -63,11 +85,15 @@ enum Sample {
         var i = 0
         while i < args.count {
             switch args[i] {
+            case "--json-stdin":
+                machineMode = true; i += 1
             case "--prompt":
                 guard i + 1 < args.count else { exitUsage() }
+                usedTextOptions = true
                 prompt = args[i + 1]; i += 2
             case "--tokens":
                 guard i + 1 < args.count else { exitUsage() }
+                usedTextOptions = true
                 maxTokens = Int(args[i + 1]) ?? maxTokens; i += 2
             case "--temperature", "--temp":
                 guard i + 1 < args.count else { exitUsage() }
@@ -148,6 +174,27 @@ enum Sample {
             fputs("sample: missing <path> to .tinygpt file\n", stderr)
             exitUsage()
         }
+        if machineMode {
+            guard !usedTextOptions, prefixCachePath == nil, promptCacheDir == nil else {
+                fputs("--json-stdin cannot be combined with command-line prompt, token or prompt-cache options.\n", stderr)
+                exit(2)
+            }
+            guard let request = readMachineRequest() else {
+                fputs("Expected a bounded JSON sample request on standard input.\n", stderr)
+                exit(2)
+            }
+            prompt = request.prompt
+            maxTokens = request.maxTokens
+        }
+
+        func progress(_ message: String = "") {
+            if machineMode {
+                fputs(message + "\n", stderr)
+            } else {
+                print(message)
+            }
+        }
+
         let url = URL(fileURLWithPath: path)
 
         do {
@@ -161,9 +208,9 @@ enum Sample {
                 action: .eval,
                 runtime: runtime
             )
-            if let base = lifecycle.base { print("lifecycle: \(base.summary)") }
+            if let base = lifecycle.base { progress("lifecycle: \(base.summary)") }
             for adapter in lifecycle.adapters.compactMap({ $0 }) {
-                print("adapter lifecycle: \(adapter.summary)")
+                progress("adapter lifecycle: \(adapter.summary)")
             }
             for warning in lifecycle.warnings { fputs("warning: \(warning).\n", stderr) }
         } catch {
@@ -190,7 +237,7 @@ enum Sample {
                     label: url.lastPathComponent
                 )
             } else {
-                print("loading \(url.lastPathComponent)…")
+                progress("loading \(url.lastPathComponent)…")
                 if lazyEmbedding {
                     load = try ModelLoader.loadLazyEmbedding(path)
                 } else {
@@ -202,10 +249,10 @@ enum Sample {
         let model = load.model
         let loadElapsed = -tLoad.timeIntervalSinceNow
         if let h = load.lazyEmbedding {
-            print(String(format: "loaded in %.2fs (lazy embedding: %@ pending)",
+            progress(String(format: "loaded in %.2fs (lazy embedding: %@ pending)",
                           loadElapsed, formatBytes(h.totalBytes)))
         } else {
-            print(String(format: "loaded in %.2fs", loadElapsed))
+            progress(String(format: "loaded in %.2fs", loadElapsed))
         }
 
         // Apply one OR MORE LoRA adapters on top. Adapters carry their
@@ -217,7 +264,7 @@ enum Sample {
                 while loraWeights.count < adapters.count { loraWeights.append(1.0) }
                 if adapters.count == 1 {
                     try model.applyLora(adapters[0])
-                    print("loaded LoRA: rank=\(adapters[0].header.rank) targets=\(adapters[0].header.targetSuffixes.joined(separator: ","))")
+                    progress("loaded LoRA: rank=\(adapters[0].header.rank) targets=\(adapters[0].header.targetSuffixes.joined(separator: ","))")
                 } else {
                     // Stacked composition — both from-scratch and HF paths.
                     let blend = zip(loraPaths, loraWeights).map {
@@ -229,7 +276,7 @@ enum Sample {
                     case .huggingFace(let m):
                         try LoraStackInjectionHF.apply(adapters, weights: loraWeights, to: m)
                     }
-                    print("composed \(adapters.count) LoRAs: \(blend)")
+                    progress("composed \(adapters.count) LoRAs: \(blend)")
                 }
             } catch {
                 fputs("error loading LoRA adapter(s): \(error)\n", stderr)
@@ -248,11 +295,11 @@ enum Sample {
                 fputs("warning: --quantize ignored when --lora is in play (would discard the adapter delta). Skipping.\n", stderr)
             } else {
                 MLXNN.quantize(model: model.module, groupSize: quantizeGroup, bits: bits)
-                print("quantized to int\(bits) (group=\(quantizeGroup)) — ~\(32 / bits)× memory savings vs fp32")
+                progress("quantized to int\(bits) (group=\(quantizeGroup)) — ~\(32 / bits)× memory savings vs fp32")
             }
         }
-        print("ready — \(formatLargeInt(model.numParameters())) params on \(Device.defaultDevice())")
-        print("")
+        progress("ready — \(formatLargeInt(model.numParameters())) params on \(Device.defaultDevice())")
+        progress("")
 
         // Load the tokenizer if the model pins one (either an HF model dir
         // or a from-scratch model trained with `--tokenizer`). Otherwise
@@ -261,7 +308,7 @@ enum Sample {
         if let tokDir = load.hfTokenizerDir {
             do {
                 tokenizer = try HFTokenizer.loadBlocking(from: tokDir)
-                print("tokenizer: BPE from \(tokDir.lastPathComponent) (vocab=\(cfg.vocabSize))")
+                progress("tokenizer: BPE from \(tokDir.lastPathComponent) (vocab=\(cfg.vocabSize))")
             } catch {
                 fputs("warning: tokenizer load failed (\(error)); falling back to byte-level\n", stderr)
                 tokenizer = nil
@@ -328,9 +375,14 @@ enum Sample {
             promptIds = MLXArray(promptBytes.map { Int32($0) }, [1, promptBytes.count])
         }
 
-        // Print the prompt first, then stream generated tokens.
-        print(prompt, terminator: "")
-        fflush(stdout)
+        if machineMode, promptIds.shape[1] + maxTokens > cfg.contextLength {
+            fputs("The sample request exceeds the model context.\n", stderr)
+            exit(2)
+        }
+        if !machineMode {
+            print(prompt, terminator: "")
+            fflush(stdout)
+        }
 
         // Materialise any deferred embedding tensor just before the first
         // forward. The `LazyEmbeddingHandle` is idempotent — calling
@@ -359,7 +411,7 @@ enum Sample {
             do {
                 let d = try ModelLoader.load(p)
                 let mode = temperature > 0 ? "stochastic (Leviathan rejection sampling)" : "greedy"
-                print("draft model loaded: \(formatLargeInt(d.model.numParameters())) params · \(mode) speculative-k=\(speculativeK)")
+                progress("draft model loaded: \(formatLargeInt(d.model.numParameters())) params · \(mode) speculative-k=\(speculativeK)")
                 return d.model
             } catch {
                 fputs("warning: draft model load failed (\(error)); proceeding without spec-decode\n", stderr)
@@ -465,7 +517,7 @@ enum Sample {
                     cache = try KVCache.load(from: url, nLayers: cfg.nLayers)
                     skipPrefill = true
                     let source = (prefixCachePath != nil) ? "prefix cache" : "auto cache"
-                    print("loaded \(source) (\(cache!.currentLength) tokens) — skipping prompt prefill")
+                    progress("loaded \(source) (\(cache!.currentLength) tokens) — skipping prompt prefill")
                 } catch {
                     fputs("warning: prefix cache load failed (\(error)); building fresh\n", stderr)
                 }
@@ -488,7 +540,7 @@ enum Sample {
                 c.migrateToPreAlloc(capacity: cfg.contextLength)
             }
             if kvDType != nil {
-                print("KV cache stored at \(kvQuantize!) (≈½ memory vs fp32)")
+                progress("KV cache stored at \(kvQuantize!) (≈½ memory vs fp32)")
             }
             if let cfg = kvKIVI {
                 // int8 storage is the literal byte size; for int4 the
@@ -497,10 +549,10 @@ enum Sample {
                 let savingsTag = cfg.bits == 4
                     ? "(~½ vs fp32 storage, int4 precision)"
                     : "(~¼ vs fp32 storage)"
-                print("KIVI: per-channel K + per-token V, \(cfg.bits)-bit \(savingsTag)")
+                progress("KIVI: per-channel K + per-token V, \(cfg.bits)-bit \(savingsTag)")
             }
             if streamingSink != nil || streamingWindow != nil {
-                print("StreamingLLM: sink=\(streamingSink ?? 0) window=\(streamingWindow ?? 0) (drop middle on overflow)")
+                progress("StreamingLLM: sink=\(streamingSink ?? 0) window=\(streamingWindow ?? 0) (drop middle on overflow)")
             }
             if let c = cache, c.preAllocCapacity != nil {
                 // stderr so it doesn't interleave with the streaming text.
@@ -521,6 +573,10 @@ enum Sample {
         // render. Byte-level path just emits each byte as a scalar.
         var generated: [Int] = []
         func emit(_ id: Int) {
+            if machineMode {
+                generated.append(id)
+                return
+            }
             if let tok = tokenizer {
                 generated.append(id)
                 let renderedSoFar = tok.decode(generated)
@@ -586,7 +642,7 @@ enum Sample {
                 let stack: MedusaHeadStack
                 do { stack = try MedusaHeadsIO.read(URL(fileURLWithPath: headsPath), baseConfig: cfg) }
                 catch { fputs("heads load failed: \(error)\n", stderr); exit(1) }
-                print("Medusa heads loaded: \(stack.cfg.numHeads) heads · \(formatLargeInt(stack.numParameters())) params")
+                progress("Medusa heads loaded: \(stack.cfg.numHeads) heads · \(formatLargeInt(stack.numParameters())) params")
                 while ids.count - startCount < maxTokens {
                     if TrainSupport.stopRequested.isSet { break }
                     let r = MedusaVerify.step(
@@ -604,7 +660,7 @@ enum Sample {
                 let draftNet: EagleDraft
                 do { draftNet = try EagleDraftIO.read(URL(fileURLWithPath: headsPath), baseConfig: cfg) }
                 catch { fputs("heads load failed: \(error)\n", stderr); exit(1) }
-                print("EAGLE-2 draft loaded: \(draftNet.numHeads) unroll steps · \(formatLargeInt(draftNet.numParameters())) params")
+                progress("EAGLE-2 draft loaded: \(draftNet.numHeads) unroll steps · \(formatLargeInt(draftNet.numParameters())) params")
                 while ids.count - startCount < maxTokens {
                     if TrainSupport.stopRequested.isSet { break }
                     let r = EagleVerify.step(
@@ -781,6 +837,29 @@ enum Sample {
                 idx = concatenated([idx, nextId.asType(idx.dtype)], axis: 1)
             }
         }
+        if machineMode {
+            guard !TrainSupport.stopRequested.isSet else { exit(130) }
+            let text: String
+            if let tokenizer {
+                text = tokenizer.decode(generated)
+            } else {
+                let bytes = generated.compactMap { UInt8(exactly: $0) }
+                guard bytes.count == generated.count else {
+                    fputs("The model returned a token outside its byte vocabulary.\n", stderr)
+                    exit(1)
+                }
+                text = String(decoding: bytes, as: UTF8.self)
+            }
+            do {
+                let response = MachineResult(text: text, generatedTokens: generated.count)
+                try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(response))
+                try FileHandle.standardOutput.write(contentsOf: Data([0x0a]))
+            } catch {
+                fputs("Could not write the sample JSON response.\n", stderr)
+                exit(1)
+            }
+            return
+        }
         let elapsed = -t0.timeIntervalSinceNow
         let tokensPerSec = Double(maxTokens) / elapsed
         print("\n")
@@ -815,6 +894,25 @@ enum Sample {
             }
             print(String(format: "KV cache:  %d tokens · %@%@%@%@",
                           c.currentLength, formatBytes(totalBytes), yocoTag, streamTag, preAllocTag))
+        }
+    }
+
+    private static func readMachineRequest() -> MachineRequest? {
+        let cap = 8192
+        var data = Data()
+        do {
+            while data.count <= cap {
+                guard let block = try FileHandle.standardInput.read(upToCount: cap + 1 - data.count),
+                      !block.isEmpty else { break }
+                data.append(block)
+            }
+            guard data.count <= cap else { return nil }
+            let request = try JSONDecoder().decode(MachineRequest.self, from: data)
+            guard !request.prompt.isEmpty, request.prompt.utf8.count <= 512,
+                  (1...64).contains(request.maxTokens) else { return nil }
+            return request
+        } catch {
+            return nil
         }
     }
 
@@ -869,6 +967,7 @@ enum Sample {
         print("""
         usage: posttrainllm sample <path.tinygpt> [options]
 
+        --json-stdin         Read a JSON prompt and max_tokens from stdin. Emit one JSON result.
         --prompt "..."        Starting text (default: "ROMEO:")
         --tokens N            Max new tokens (default: 200)
         --temperature F       Sampling temperature (default: 0.8; 0 = greedy)
