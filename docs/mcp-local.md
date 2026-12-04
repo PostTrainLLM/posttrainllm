@@ -20,10 +20,10 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 21 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 22 tools by default:
 
 - `list_recipes` and `get_recipe`
-- `list_learning_paths` and `get_learning_path`
+- `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
 - `list_experiments` and `get_experiment`
 - `read_experiment_evidence`
 - `browse_studies` and `browse_learning_artifacts`
@@ -46,6 +46,15 @@ evidence, confidence, lessons, and experiment lineage where available.
 excerpt of the selected source. Source 0 is the primary source. The response
 pins repository links to the cached public `origin/main` revision and includes
 `next_offset` for pagination. External sources are returned as links.
+
+`browse_learning_sessions` lists ready sessions in the Ground-up Foundations
+and Inference Systems routes. Pass a `session_id` to read its lessons, exercise,
+mastery gate, and recall prompts. Inference sessions also expose their public
+starter, checks, and evidence prompts where available. Set
+`include_solutions: true` to request the public answer guide after an attempt.
+Session progress and learner answers stay in the browser. After editing public
+session content, refresh the projection with
+`node scripts/mcp/generate-learning-sessions.mjs`.
 
 `browse_studies` and `browse_learning_artifacts` list the public dossiers when
 called without an ID. Pass an ID from the list to read the study findings or

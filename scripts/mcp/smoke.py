@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 21
+DEFAULT_TOOL_COUNT = 22
 
 
 def _check_modern() -> None:
@@ -127,6 +127,7 @@ def _check_modern() -> None:
         "get_recipe",
         "list_learning_paths",
         "get_learning_path",
+        "browse_learning_sessions",
         "list_experiments",
         "get_experiment",
         "read_experiment_evidence",
@@ -344,6 +345,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "browser/public/gallery/manifest.json",
         "scripts/mcp/public-artifacts.json",
         "scripts/mcp/playground-training-presets.json",
+        "scripts/mcp/learning-sessions.json",
         "configs/llm-kitchen-lesson.json",
         "browser/src/data/inspiration-registry.json",
         "browser/src/data/mac-release-record.json",
@@ -376,6 +378,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     (root / "configs/llm-kitchen-lesson.json").write_text(
         '{"ingredients":[],"dinnerPrompt":"Unpublished","tasteResponses":{}}',
         encoding="utf-8",
+    )
+    (root / "scripts/mcp/learning-sessions.json").write_text(
+        '{"schema_version":1,"routes":[]}', encoding="utf-8"
     )
     (root / "scripts/mcp/public-artifacts.json").write_text(
         '{"schema_version":1,"artifacts":[]}', encoding="utf-8"
@@ -488,6 +493,7 @@ def _check_evidence_snapshot() -> None:
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
+        _check_learning_sessions(server, revision, meta)
         _check_kitchen_data(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
@@ -553,6 +559,63 @@ def _check_playground_training_presets(
     assert gpu["preset"]["recommended_backend"] == "webgpu"
     assert gpu["preset"]["wasm_reference_seconds"] is None
     assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_learning_sessions(server: Path, revision: str, meta: object) -> None:
+    inference_route = "inference-systems-13w"
+    session_id = "inference-w01-d01"
+    calls = [
+        {},
+        {"route_id": "ground-up", "session_id": "functions-data-parameters"},
+        {"route_id": inference_route, "session_id": session_id},
+        {"session_id": session_id, "include_solutions": True},
+        {"route_id": "ground-up", "session_id": session_id},
+        {"route_id": "unpublished"},
+        {"include_solutions": True},
+        {"session_id": session_id, "include_solutions": "false"},
+    ]
+    results = [
+        reply["result"]
+        for reply in _call_snapshot_tools(
+            server,
+            meta,
+            [("browse_learning_sessions", arguments) for arguments in calls],
+        )
+    ]
+    catalog, foundation, inference, solutions = (
+        result["structuredContent"] for result in results[:4]
+    )
+    assert catalog["revision"] == revision
+    assert [route["route_id"] for route in catalog["routes"]] == [
+        "ground-up",
+        inference_route,
+    ]
+    assert [route["sessions"][0]["id"] for route in catalog["routes"]] == [
+        "functions-data-parameters",
+        session_id,
+    ]
+    assert "exercise" not in catalog["routes"][1]["sessions"][0]
+    assert (
+        foundation["session"]["lesson"]
+        and len(foundation["session"]["recallPrompts"]) == 2
+    )
+    assert foundation["source"].endswith(
+        f"/blob/{revision}/browser/src/learning/content.ts"
+    )
+    assert inference["workspace_url"].endswith(f"?route={inference_route}")
+    assert inference["source"].endswith(
+        f"/blob/{revision}/browser/src/learning/inference-content.ts"
+    )
+    assert all(
+        inference["session"][key]
+        for key in ("exercise", "starterCode", "sections", "checks")
+    )
+    assert "answerGuide" not in inference["session"]
+    assert "diagnosticRepair" not in inference["session"]
+    assert (
+        solutions["session"]["answerGuide"] and solutions["session"]["diagnosticRepair"]
+    )
+    assert all(result["isError"] for result in results[4:])
 
 
 def _check_kitchen_data(server: Path, revision: str, meta: object) -> None:
