@@ -885,9 +885,12 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
 def _browse_learning_sessions(args: dict[str, Any]) -> dict[str, Any]:
     route_id = args.get("route_id")
     session_id = args.get("session_id")
+    include_solutions = args.get("include_solutions", False)
+    if type(include_solutions) is not bool:
+        return _tool_error("Invalid value for include_solutions.")
     if route_id not in (None, "ground-up", "inference-systems-13w"):
         return _tool_error("Unknown learning route.")
-    if session_id is None and args.get("include_solutions"):
+    if session_id is None and include_solutions:
         return _tool_error("Select a session before requesting its answer guide.")
     revision = _public_revision()
     registry = json.loads(_tracked_text(revision, LEARNING_SESSION_REGISTRY))
@@ -918,7 +921,7 @@ def _browse_learning_sessions(args: dict[str, Any]) -> dict[str, Any]:
             if session["id"] != session_id:
                 continue
             lesson = dict(session)
-            if not args.get("include_solutions", False):
+            if not include_solutions:
                 lesson.pop("answerGuide", None)
                 lesson.pop("diagnosticRepair", None)
             return {
@@ -2008,8 +2011,6 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
         if rule["type"] == "string" and (
             not isinstance(value, str) or len(value) > rule.get("maxLength", 100)
         ):
-            return _tool_error(f"Invalid value for {field}.")
-        if rule["type"] == "boolean" and type(value) is not bool:
             return _tool_error(f"Invalid value for {field}.")
         if rule["type"] == "integer" and (
             type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
