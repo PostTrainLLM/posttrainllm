@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 22 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 23 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
@@ -35,7 +35,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises 22 tools by defaul
 - `browse_inspirations`
 - `get_mac_release`
 - `browse_report_cards`
-- `summarize_training_log`
+- `summarize_training_log` and `compare_training_logs`
 - `summarize_inference_trace`
 
 Experiment search supports keyword, family, status, and pagination. Each
@@ -114,6 +114,13 @@ to refresh the published MCP projection.
 bounded numeric series for loss, learning rate, validation loss, step rate, and
 spike steps. It does not read a path, return log text, upload the payload, or
 start or control training.
+
+`compare_training_logs` overlays two to eight caller-supplied TrainLog JSONL
+payloads. Choose `loss`, `learning_rate`, `validation_loss`, or `step_rate`.
+Each row uses the same optimizer step across ordered runs, with `null` for an
+unobserved step and the last numeric observation for a repeated step. Loss
+comparisons include the run numbers that recorded a spike at that step.
+Use `next_offset` for later steps. Inputs may total up to 256,000 UTF-8 bytes.
 
 `summarize_inference_trace` takes the JSON text of one native
 `InferenceTraceRecord` in `trace_json`. It returns the Mac Trace view's

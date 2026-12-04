@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 22
+DEFAULT_TOOL_COUNT = 23
 
 
 def _check_modern() -> None:
@@ -144,6 +144,7 @@ def _check_modern() -> None:
         "get_mac_release",
         "browse_report_cards",
         "summarize_training_log",
+        "compare_training_logs",
         "summarize_inference_trace",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
@@ -210,6 +211,71 @@ def _check_current_protocol_envelope() -> None:
     assert len(recipes["result"]["structuredContent"]["recipes"]) == 18
     assert "io.modelcontextprotocol/serverInfo" in recipes["result"]["_meta"]
     assert unsupported["error"]["code"] == -32022
+
+
+def _check_training_log_comparison() -> None:
+    first = "\n".join(
+        [
+            '{"type":"meta","name":"PRIVATE-RUN-NAME"}',
+            '{"type":"step","step":1,"loss":3.0,"lr":0.02,"step_per_s":20,"spike":true}',
+            '{"type":"step","step":3,"loss":2.0,"lr":0.01,"step_per_s":22}',
+            '{"type":"step","step":3,"loss":0.0,"lr":0.0,"step_per_s":23}',
+            '{"type":"val","step":3,"val_loss":0.5}',
+            '{"type":"done","step":3}',
+        ]
+    )
+    second = "\n".join(
+        [
+            '{"type":"step","step":2,"loss":2.5,"lr":0.02,"step_per_s":15}',
+            '{"type":"step","step":3,"loss":1.0,"lr":0.01,"step_per_s":18}',
+            '{"type":"val","step":4,"val_loss":0.25}',
+            "malformed training log line",
+        ]
+    )
+    third = '{"type":"meta","note":"PRIVATE-NOTE"}'
+    logs = [first, second]
+    tool = "compare_training_logs"
+    meta = _modern_requests()[0]["_meta"]
+    arguments = [
+        {"logs": logs, "limit": 2},
+        {"logs": logs, "offset": 2},
+        {"logs": logs, "metric": "validation_loss"},
+        {"logs": [*logs, third], "metric": "learning_rate"},
+        {"logs": logs, "metric": "step_rate"},
+        {"logs": [third, third]},
+        {"logs": [""]},
+        {"logs": [first] * 9},
+        {"logs": [first, 2]},
+        {"logs": [first, second], "metric": "private"},
+        {"logs": [first, second], "path": "/private/data.jsonl"},
+        {"logs": ["é" * 80_000, "é" * 80_000]},
+    ]
+    results = [
+        reply["result"]
+        for reply in _call_snapshot_tools(
+            SERVER, meta, [(tool, args) for args in arguments]
+        )
+    ]
+    page, tail, validation, rate, speed, empty = (
+        result["structuredContent"] for result in results[:6]
+    )
+    assert page["rows"] == [
+        {"step": 1, "values": [3.0, None], "spike_runs": [1]},
+        {"step": 2, "values": [None, 2.5], "spike_runs": []},
+    ]
+    assert page["metric"] == "loss" and page["next_offset"] == 2
+    assert page["total_steps"] == 3 and page["shared_steps"] == 1
+    assert [run["status"] for run in page["runs"]] == ["completed", "in_progress"]
+    assert tail["next_offset"] is None
+    assert tail["rows"] == [{"step": 3, "values": [0.0, 1.0], "spike_runs": []}]
+    assert validation["shared_steps"] == 0
+    assert [row["values"] for row in validation["rows"]] == [[0.5, None], [None, 0.25]]
+    assert rate["rows"][-1]["values"] == [0.0, 0.01, None] and rate["shared_steps"] == 0
+    assert speed["rows"][-1]["values"] == [23, 18]
+    assert empty["rows"] == [] and empty["next_offset"] is None
+    assert [run["status"] for run in empty["runs"]] == ["no_events"] * 2
+    assert "PRIVATE-" not in json.dumps(results)
+    assert all(result["isError"] for result in results[6:])
 
 
 def _check_training_log_tool() -> None:
@@ -1880,6 +1946,7 @@ def main() -> int:
     _check_modern()
     _check_current_protocol_envelope()
     _check_training_log_tool()
+    _check_training_log_comparison()
     _check_inference_trace_tool()
     _check_legacy()
     _check_factory_runs()
