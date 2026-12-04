@@ -53,6 +53,8 @@ CHESS_CANDIDATE_MATRIX = f"{BENCHMARK_DATA}/chess-candidate-model-matrix-v1.json
 GALLERY_MANIFEST = "browser/public/gallery/manifest.json"
 GALLERY_MANIFEST_URL = "https://posttrainllm.com/gallery/manifest.json"
 GALLERY_PLAYGROUND_URL = "https://posttrainllm.com/playground"
+PLAYGROUND_TRAINING_PRESETS = "scripts/mcp/playground-training-presets.json"
+PLAYGROUND_TRAINING_SOURCE = "browser/src/sizing.ts"
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 REPORT_CARD_DIRECTORY = "browser/public/report-cards"
@@ -102,11 +104,11 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.8.1"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.9.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
-    "and published fine-tune report cards. "
+    "Playground training presets, and published fine-tune report cards. "
     "Summarize training logs only from "
     "caller-supplied JSONL. Dossiers and evidence use the cached public origin/main revision."
 )
@@ -286,6 +288,23 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "model_id": {"type": "string", "minLength": 1, "maxLength": 100}
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_playground_training_presets",
+        "description": (
+            "Compare the browser Playground's built-in training presets or inspect one by "
+            "preset_id. Returns model size, training dimensions, recommended backend, "
+            "Memory64 needs, and a reference WASM time where the Playground estimates it. "
+            "Uses a 10 ms reference CPU probe and never starts training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset_id": {"type": "string", "minLength": 1, "maxLength": 40},
             },
             "additionalProperties": False,
         },
@@ -752,6 +771,24 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
         "revision": revision,
         **_excerpt(text, args),
     }
+
+
+def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    provenance = {
+        "revision": revision,
+        "source": _source_link(revision, PLAYGROUND_TRAINING_SOURCE),
+        "playground_url": GALLERY_PLAYGROUND_URL,
+        "wasm_reference_cpu_probe_ms": registry["cpu_probe_ms"],
+    }
+    preset_id = args.get("preset_id")
+    if preset_id is None:
+        return {"presets": registry["presets"], **provenance}
+    for preset in registry["presets"]:
+        if preset["id"] == preset_id:
+            return {"preset": preset, **provenance}
+    return _tool_error("Playground training preset not found.")
 
 
 def _saved_evaluation_files(revision: str) -> dict[str, str]:
@@ -1581,6 +1618,7 @@ TOOL_HANDLERS = {
     "browse_benchmarks": _browse_benchmarks,
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
+    "browse_playground_training_presets": _browse_playground_training_presets,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
     "browse_inspirations": _browse_inspirations,

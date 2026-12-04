@@ -110,7 +110,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 18
+DEFAULT_TOOL_COUNT = 19
 
 
 def _check_modern() -> None:
@@ -135,6 +135,7 @@ def _check_modern() -> None:
         "browse_benchmarks",
         "browse_saved_evaluations",
         "browse_gallery_catalog",
+        "browse_playground_training_presets",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
         "browse_inspirations",
@@ -340,6 +341,7 @@ def _seed_dossier_catalogs(root: Path) -> None:
         "browser/public/data/leaderboard.json",
         "browser/public/gallery/manifest.json",
         "scripts/mcp/public-artifacts.json",
+        "scripts/mcp/playground-training-presets.json",
         "browser/src/data/inspiration-registry.json",
         "browser/src/data/mac-release-record.json",
     ):
@@ -365,6 +367,9 @@ def _replace_unpublished_evidence(root: Path) -> None:
     docs = root / "docs"
     (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
+    (root / "scripts/mcp/playground-training-presets.json").write_text(
+        '{"schema_version":1,"cpu_probe_ms":10,"presets":[]}', encoding="utf-8"
+    )
     (root / "scripts/mcp/public-artifacts.json").write_text(
         '{"schema_version":1,"artifacts":[]}', encoding="utf-8"
     )
@@ -475,6 +480,7 @@ def _check_evidence_snapshot() -> None:
         _check_benchmarks(server, revision, meta)
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
+        _check_playground_training_presets(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
         _check_report_cards(server, revision, meta)
         _check_public_artifacts(server, revision, meta)
@@ -498,6 +504,47 @@ def _call_snapshot_tools(
         ],
         server,
     )
+
+
+def _check_playground_training_presets(
+    server: Path, revision: str, meta: object
+) -> None:
+    tool = "browse_playground_training_presets"
+    calls = [
+        (tool, {}),
+        (tool, {"preset_id": "behemoth"}),
+        (tool, {"preset_id": "xl"}),
+        (tool, {"preset_id": "../private"}),
+        (tool, {"preset_id": "custom"}),
+        (tool, {"start": True}),
+    ]
+    replies = [reply["result"] for reply in _call_snapshot_tools(server, meta, calls)]
+    listing, large, gpu = (reply["structuredContent"] for reply in replies[:3])
+    presets = listing["presets"]
+    assert [preset["id"] for preset in presets] == [
+        "tiny",
+        "small",
+        "medium",
+        "large",
+        "xl",
+        "huge",
+        "massive",
+        "mega",
+        "behemoth",
+    ]
+    assert listing["wasm_reference_cpu_probe_ms"] == 10
+    assert listing["playground_url"] == "https://posttrainllm.com/playground"
+    assert listing["source"].endswith(f"/blob/{revision}/browser/src/sizing.ts")
+    assert listing["revision"] == large["revision"] == gpu["revision"] == revision
+    assert presets[0]["attention_heads"] == 3
+    assert presets[0]["estimated_parameters"] == 69_120
+    assert presets[0]["wasm_reference_seconds"] > 0
+    assert large["preset"] == presets[-1]
+    assert large["preset"]["requires_memory64"] is True
+    assert large["preset"]["max_steps"] == 50
+    assert gpu["preset"]["recommended_backend"] == "webgpu"
+    assert gpu["preset"]["wasm_reference_seconds"] is None
+    assert all(reply["isError"] for reply in replies[3:])
 
 
 def _check_gallery_catalog(server: Path, revision: str, meta: object) -> None:

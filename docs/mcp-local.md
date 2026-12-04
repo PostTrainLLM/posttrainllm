@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises eighteen tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises nineteen tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -30,6 +30,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises eighteen tools by 
 - `browse_benchmarks`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
+- `browse_playground_training_presets`
 - `browse_public_artifacts`
 - `browse_inspirations`
 - `get_mac_release`
@@ -64,6 +65,16 @@ metrics, and baseline markers. Sources pin the public Git revision.
 `model_id` for its exact manifest entry with its model, corpus, sample, and
 published benchmark fields where available. The response links to the public
 manifest and pins the source revision.
+
+`browse_playground_training_presets` lists the built-in options in the browser
+Playground's size picker, or looks up one by `preset_id`. It returns the
+preset configuration, parameter estimate, backend, Memory64 requirement, and
+a single-threaded WASM SIMD estimate for a 10 ms reference CPU probe. WebGPU
+presets omit a time estimate, matching the Playground's sizing display. The
+reference estimate does not measure the caller's machine or start a run.
+After changing the Playground presets, run
+`node scripts/mcp/generate-playground-training-presets.mjs` to refresh the
+snapshot from the sizing module.
 
 `browse_gallery_leaderboard` lists benchmark definitions from the downloadable
 gallery leaderboard. Pass a benchmark ID for ranked models with exact scores,
