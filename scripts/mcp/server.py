@@ -91,6 +91,7 @@ EVIDENCE_PAGE = {
 }
 PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
+PRIVATE_CACHE_HINTS = {"ttlMs": 0, "cacheScope": "private"}
 legacy_session = False
 local_factory_status = False
 local_factory_scorecards = False
@@ -101,7 +102,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.8.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.8.1"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -1693,18 +1694,24 @@ def _modern_metadata_error(request_id: Any, metadata: Any) -> dict[str, Any] | N
     return None
 
 
-def _discover(request_id: Any) -> dict[str, Any]:
+def _discover(request_id: Any, params_metadata: bool) -> dict[str, Any]:
     result = {
-        "protocolVersions": [PROTOCOL_VERSION],
         "capabilities": {"tools": {}},
         "instructions": INSTRUCTIONS,
     }
-    return {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "result": result,
-        "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
-    }
+    response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+    server_metadata = {"io.modelcontextprotocol/serverInfo": SERVER_INFO}
+    if params_metadata:
+        result.update(
+            resultType="complete",
+            supportedVersions=[PROTOCOL_VERSION],
+            _meta=server_metadata,
+            **PRIVATE_CACHE_HINTS,
+        )
+    else:
+        result["protocolVersions"] = [PROTOCOL_VERSION]
+        response["_meta"] = server_metadata
+    return response
 
 
 def _tool_list(_: Any) -> dict[str, Any]:
@@ -1730,15 +1737,20 @@ METHOD_HANDLERS = {
 }
 
 
-def _method_result(request_id: Any, method: str, params: Any) -> dict[str, Any]:
+def _method_result(
+    request_id: Any, method: str, params: Any, params_metadata: bool
+) -> dict[str, Any]:
     if method == "server/discover":
-        return _discover(request_id)
+        return _discover(request_id, params_metadata)
     handler = METHOD_HANDLERS.get(method)
     if handler is None:
         return _error_response(request_id, -32601, "Method not found")
     response = {"jsonrpc": "2.0", "id": request_id, "result": handler(params)}
     if not legacy_session:
-        response["_meta"] = {"io.modelcontextprotocol/serverInfo": SERVER_INFO}
+        envelope = response["result"] if params_metadata else response
+        envelope["_meta"] = {"io.modelcontextprotocol/serverInfo": SERVER_INFO}
+        if params_metadata and method == "tools/list":
+            envelope.update(PRIVATE_CACHE_HINTS)
     return response
 
 
@@ -1749,13 +1761,16 @@ def _handle(message: Any) -> dict[str, Any] | None:
     request_id = message.get("id")
     if method is None or request_id is None:
         return None
+    params = message.get("params")
     if method == "initialize":
-        return _initialize(request_id, message.get("params"))
+        return _initialize(request_id, params)
+    params_metadata = isinstance(params, dict) and "_meta" in params
     if not legacy_session:
-        error = _modern_metadata_error(request_id, message.get("_meta"))
+        metadata = params["_meta"] if params_metadata else message.get("_meta")
+        error = _modern_metadata_error(request_id, metadata)
         if error is not None:
             return error
-    return _method_result(request_id, method, message.get("params"))
+    return _method_result(request_id, method, params, params_metadata)
 
 
 def main() -> int:

@@ -175,6 +175,39 @@ def _check_modern() -> None:
     assert responses[13]["result"]["isError"] is True
 
 
+def _check_current_protocol_envelope() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    bad_meta = {**meta, "io.modelcontextprotocol/protocolVersion": "1900-01-01"}
+    calls = [
+        ("server/discover", {"_meta": meta}),
+        ("tools/list", {"_meta": meta}),
+        ("tools/call", {"_meta": meta, "name": "list_recipes"}),
+        ("server/discover", {"_meta": bad_meta}),
+    ]
+    discover, listing, recipes, unsupported = _run_server(
+        [
+            {"jsonrpc": "2.0", "id": index, "method": method, "params": params}
+            for index, (method, params) in enumerate(calls, start=1)
+        ]
+    )
+    result = discover["result"]
+    assert result["resultType"] == "complete"
+    assert result["supportedVersions"] == ["2026-07-28"]
+    assert result["ttlMs"] == 0 and result["cacheScope"] == "private"
+    assert listing["result"]["ttlMs"] == 0
+    assert listing["result"]["cacheScope"] == "private"
+    assert (
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
+        == "posttrainllm-local"
+    )
+    assert "browse_saved_evaluations" in {
+        tool["name"] for tool in listing["result"]["tools"]
+    }
+    assert len(recipes["result"]["structuredContent"]["recipes"]) == 18
+    assert "io.modelcontextprotocol/serverInfo" in recipes["result"]["_meta"]
+    assert unsupported["error"]["code"] == -32022
+
+
 def _check_training_log_tool() -> None:
     meta = _modern_requests()[0]["_meta"]
     valid = "\n".join(
@@ -1386,6 +1419,7 @@ print(json.dumps({
 
 def main() -> int:
     _check_modern()
+    _check_current_protocol_envelope()
     _check_training_log_tool()
     _check_legacy()
     _check_factory_runs()
