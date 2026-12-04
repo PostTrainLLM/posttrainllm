@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const SERVER = fileURLToPath(new URL("./server.py", import.meta.url));
 const SMOKE = fileURLToPath(new URL("./smoke.py", import.meta.url));
 const REPO = path.resolve(path.dirname(SERVER), "../..");
+const SAE_TOOL = "summarize_sae_timeline";
 
 test("SAE tool reads ordered checkpoint metrics and omits artifact locations", () => {
   const metric = (step, mse, group) => ({
@@ -38,7 +39,6 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
     "invalid json",
     JSON.stringify(metric(12, 0.125, { layers: [2, 10] })),
   ].join("\n");
-  const name = "summarize_sae_timeline";
   const args = [
     { jsonl },
     { jsonl, layer_group: "2,10", limit: 2 },
@@ -64,7 +64,7 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
       jsonrpc: "2.0",
       id: index + 3,
       method: "tools/call",
-      params: { name, arguments: arguments_ },
+      params: { name: SAE_TOOL, arguments: arguments_ },
     })),
   ];
   const child = spawnSync("python3", [SERVER], {
@@ -83,7 +83,7 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
     .trim()
     .split("\n")
     .map(JSON.parse);
-  const listed = listing.result.tools.find((tool) => tool.name === name);
+  const listed = listing.result.tools.find((tool) => tool.name === SAE_TOOL);
   assert.equal(listed.annotations.readOnlyHint, true);
   assert.equal(listed.annotations.openWorldHint, false);
   assert.equal(all.result.structuredContent.selected_group, null);
