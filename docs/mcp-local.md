@@ -149,6 +149,24 @@ row counts. Only the fields needed for the report reach the CLI through an
 anonymous file descriptor. The tool accepts JSONL text and runs no model,
 opens no caller-selected paths, and makes no changes to factory runs.
 
+The native CLI opt-in also enables `evaluate_frozen_gate`. Supply the frozen
+baseline and candidate as `baseline_jsonl` and `candidate_jsonl`, and the gate
+spec as `gate_spec_json`. The existing [gate fixture](../evals/eval-gate-fixtures/eval-gate.json)
+shows the suite and percentage-point threshold format. The tool uses normalized
+scores from 0 to 1 and accepts up to 512 combined rows. Pass `passes` when the
+gate requires repeated candidate trials.
+
+The reply includes the native structured report, SHA-256 fingerprints of the
+two supplied inputs and the effective spec, and an `outcome` of `pass`, `fail`,
+or `incomplete`. A native pass can be incomplete if a declared task, baseline
+slice, candidate slice or expected trial is absent. A regression remains a
+failure even with additional evidence gaps. Use `outcome` for the overall
+result and `native_report` for the Mac gate's per-slice verdicts and statistics.
+
+The connector supplies the data files itself in a private temporary directory.
+Any baseline path and suite commands in the supplied spec are discarded. The
+gate does not launch a model, update a baseline, or write factory-run evidence.
+
 Run `python3 scripts/mcp/smoke.py` and
 `node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
 synthetic log summaries, and evidence from the public revision.
