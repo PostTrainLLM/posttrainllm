@@ -22,6 +22,7 @@ def run(
     timeout_seconds: float,
     max_output_bytes: int,
     pass_fds: tuple[int, ...] = (),
+    expected_exit_codes: tuple[int, ...] = (0,),
 ) -> bytes:
     deadline = time.monotonic() + timeout_seconds
     with subprocess.Popen(
@@ -49,7 +50,10 @@ def run(
                     output.extend(block)
                     if len(output) > max_output_bytes:
                         raise NativeCLIError(f"{label} exceeded its output limit.")
-            if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+            if (
+                process.wait(timeout=max(0, deadline - time.monotonic()))
+                not in expected_exit_codes
+            ):
                 raise NativeCLIError(f"{label} failed.")
             return bytes(output)
         finally:

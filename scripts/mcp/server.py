@@ -1808,6 +1808,7 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
 def _enable_native_cli_tools(cli: Path) -> None:
     import native_cli
     import native_eval_compare
+    import native_eval_gate
     import native_model_check
 
     def register(tool, execute, error_type, failure):
@@ -1829,6 +1830,12 @@ def _enable_native_cli_tools(cli: Path) -> None:
         native_model_check.check,
         native_model_check.CheckError,
         "Native model compatibility check failed.",
+    )
+    register(
+        native_eval_gate.TOOL,
+        native_eval_gate.evaluate,
+        native_eval_gate.GateInputError,
+        "Native frozen evaluation gate failed.",
     )
     if Path("/dev/fd").is_dir():
         register(

@@ -1617,8 +1617,12 @@ def _check_native_eval_compare() -> None:
             [listing, *requests], SERVER, "--native-model-check-cli", str(cli)
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert {"check_model_compatibility", "compare_eval_results"} <= names
-        assert len(names) == DEFAULT_TOOL_COUNT + 2
+        assert {
+            "check_model_compatibility",
+            "compare_eval_results",
+            "evaluate_frozen_gate",
+        } <= names
+        assert len(names) == DEFAULT_TOOL_COUNT + 3
         replies = enabled[1:]
     model, task, step = (reply["result"]["structuredContent"] for reply in replies[:3])
     assert model == {
@@ -1634,6 +1638,112 @@ def _check_native_eval_compare() -> None:
     assert "PRIVATE-" not in json.dumps(replies)
 
 
+def _native_eval_gate_cases():
+    baseline = {
+        "task": "bfcl",
+        "metric": "accuracy",
+        "score": 0.82,
+        "model_path": "PRIVATE-MODEL",
+    }
+    other = {"task": "tau", "metric": "pass@1", "score": 0.75, "subtask": "slice"}
+    baseline_jsonl = "\n".join(map(json.dumps, (baseline, other)))
+    spec = {
+        "baseline": "/private/original-baseline.jsonl",
+        "suites": [
+            {"name": "BFCL", "task": "bfcl", "command": ["/private/original-command"]},
+            {"name": "tau", "threshold": 3},
+        ],
+    }
+    supplied = {
+        "baseline_jsonl": baseline_jsonl,
+        "candidate_jsonl": baseline_jsonl,
+        "gate_spec_json": json.dumps(spec),
+    }
+    return [
+        supplied,
+        {
+            **supplied,
+            "candidate_jsonl": json.dumps({**baseline, "score": 0.6})
+            + "\n"
+            + json.dumps(other),
+        },
+        {**supplied, "candidate_jsonl": json.dumps(baseline)},
+        {**supplied, "passes": 3},
+        {**supplied, "candidate_jsonl": json.dumps({**baseline, "metric": "f1"})},
+        {**supplied, "baseline_jsonl": baseline_jsonl + "\n" + json.dumps(baseline)},
+        {
+            **supplied,
+            "candidate_jsonl": json.dumps({**baseline, "score": float("nan")}),
+        },
+        {**supplied, "baseline_jsonl": "/private/model.jsonl"},
+        {
+            **supplied,
+            "gate_spec_json": json.dumps(
+                {"suites": [{"name": "bfcl", "threshold": -1}]}
+            ),
+        },
+        {**supplied, "candidate_jsonl": "é" * 256_001},
+    ]
+
+
+def _check_native_eval_gate() -> None:
+    listing = _modern_requests()[1]
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 200 + i,
+            "method": "tools/call",
+            "_meta": listing["_meta"],
+            "params": {"name": "evaluate_frozen_gate", "arguments": arguments},
+        }
+        for i, arguments in enumerate(_native_eval_gate_cases())
+    ]
+    assert _run_server([requests[0]])[0]["result"]["isError"] is True
+    with tempfile.TemporaryDirectory(prefix="posttrain-gate-smoke-") as directory:
+        cli = Path(directory) / "posttrainllm-cli"
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            """import json, os, sys
+from pathlib import Path
+assert sys.argv[1:6] == ['eval-gate', '--spec', 'gate.json', '--candidate', 'candidate.jsonl']
+assert sys.argv[6] == '--passes'
+assert sys.argv[8:] == ['--out', 'gate-result.json']
+assert set(os.environ) <= {'PATH', 'LANG', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}
+assert Path.cwd() != Path(sys.argv[0]).parent
+assert all(word not in Path('gate.json').read_text() for word in ('private', 'command'))
+assert json.loads(Path('gate.json').read_text())['baseline'] == 'baseline.jsonl'
+assert 'PRIVATE-' not in Path('baseline.jsonl').read_text()
+assert 'PRIVATE-' not in Path('candidate.jsonl').read_text()
+rows = [json.loads(line) for line in Path('candidate.jsonl').read_text().splitlines()]
+passed = all(row['score'] >= 0.75 for row in rows)
+missing = sum(row['metric'] == 'f1' for row in rows)
+Path('gate-result.json').write_text(json.dumps({
+    'passed': passed, 'missingCount': missing, 'suites': rows
+}))
+sys.exit(0 if passed else 1)
+""",
+            encoding="utf-8",
+        )
+        cli.chmod(0o700)
+        replies = _run_server(requests, SERVER, "--native-model-check-cli", str(cli))
+    passed, failed, omitted, trials, mismatch = (
+        reply["result"]["structuredContent"] for reply in replies[:5]
+    )
+    assert passed["outcome"] == "pass" and passed["evidence_complete"]
+    assert failed["outcome"] == "fail" and failed["evidence_complete"]
+    assert omitted["outcome"] == "incomplete" and omitted["native_report"]["passed"]
+    assert omitted["evidence_gaps"]["missing_candidate_slices"] == [
+        {"task": "tau", "subtask": "slice", "metric": "pass@1"},
+    ]
+    assert trials["outcome"] == "incomplete"
+    assert len(trials["evidence_gaps"]["insufficient_candidate_trials"]) == 2
+    assert mismatch["outcome"] == "incomplete"
+    assert mismatch["evidence_gaps"]["missing_baseline_slices"][0]["metric"] == "f1"
+    assert len(passed["baseline_sha256"]) == 64
+    assert all(reply["result"].get("isError") for reply in replies[5:])
+    assert "PRIVATE-" not in json.dumps(replies)
+
+
 def main() -> int:
     _check_modern()
     _check_current_protocol_envelope()
@@ -1644,6 +1754,7 @@ def main() -> int:
     _check_factory_scorecards()
     _check_native_model_compatibility()
     _check_native_eval_compare()
+    _check_native_eval_gate()
     _check_evidence_snapshot()
     print(
         "MCP stdio smoke passed: catalog reads, public evidence isolation, invalid input rejection, and both protocols"
