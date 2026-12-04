@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises nineteen tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises twenty tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths` and `get_learning_path`
@@ -36,6 +36,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises nineteen tools by 
 - `get_mac_release`
 - `browse_report_cards`
 - `summarize_training_log`
+- `summarize_inference_trace`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -96,6 +97,14 @@ to refresh the published MCP projection.
 bounded numeric series for loss, learning rate, validation loss, step rate, and
 spike steps. It does not read a path, return log text, upload the payload, or
 start or control training.
+
+`summarize_inference_trace` takes the JSON text of one native
+`InferenceTraceRecord` in `trace_json`. It returns the Mac Trace view's
+100 ms budget, token counts, cache metadata, aggregated stage timings, and
+up to twelve slowest token timings. The tool accepts up to 512,000 UTF-8
+bytes and 4,096 combined stage and token rows. Unknown stage names appear
+as `other`. Request IDs, model names, route text, and unrecognized fields
+are omitted. The server reads only the supplied JSON and runs no model.
 
 To use the Runs hub lifecycle view, add `--local-factory-status` to the local
 client's arguments after the server path. This enables `list_factory_runs`
