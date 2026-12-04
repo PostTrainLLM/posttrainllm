@@ -540,11 +540,25 @@ def _tool_error(message: str) -> dict[str, Any]:
     }
 
 
-def _tool_success(result: dict[str, Any]) -> dict[str, Any]:
+def _tool_success(
+    result: dict[str, Any], *, embed_download: bool = False
+) -> dict[str, Any]:
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    content: list[dict[str, Any]] = [{"type": "text", "text": encoded}]
+    if embed_download and (download := result.get("download")):
+        content.append(
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": f"urn:posttrainllm:kitchen:{download['filename']}",
+                    "mimeType": download["mime_type"],
+                    "text": download["text"],
+                },
+            }
+        )
     return {
         "resultType": "complete",
-        "content": [{"type": "text", "text": encoded}],
+        "content": content,
         "structuredContent": result,
     }
 
@@ -910,6 +924,13 @@ def _prepare_kitchen_data(args: dict[str, Any]) -> dict[str, Any]:
     ):
         return _tool_error("Use up to seven published Kitchen ingredient IDs.")
 
+    batch = _prepare_ingredient_batch(ids, ingredients)
+    return batch if batch.get("isError") else {**result, **batch}
+
+
+def _prepare_ingredient_batch(
+    ids: list[str], ingredients: list[dict[str, Any]]
+) -> dict[str, Any]:
     selected = [sample for sample in ingredients if sample["id"] in ids]
     kept: dict[str, None] = {}
     rejected = []
@@ -929,7 +950,6 @@ def _prepare_kitchen_data(args: dict[str, Any]) -> dict[str, Any]:
             "The prepared Kitchen batch exceeds the 32 KB handoff limit."
         )
     return {
-        **result,
         "selected": len(selected),
         "kept": len(kept),
         "duplicates": duplicates,
@@ -1918,21 +1938,11 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
         ):
             return _tool_error(f"Invalid value for {field}.")
     result = TOOL_HANDLERS[name](arguments)
-    if result.get("isError"):
-        return result
-    response = _tool_success(result)
-    if name == "prepare_kitchen_data" and (download := result.get("download")):
-        response["content"].append(
-            {
-                "type": "resource",
-                "resource": {
-                    "uri": f"urn:posttrainllm:kitchen:{download['filename']}",
-                    "mimeType": download["mime_type"],
-                    "text": download["text"],
-                },
-            }
-        )
-    return response
+    return (
+        result
+        if result.get("isError")
+        else _tool_success(result, embed_download=name == "prepare_kitchen_data")
+    )
 
 
 def _enable_native_cli_tools(cli: Path) -> None:
