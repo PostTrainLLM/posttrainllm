@@ -157,22 +157,33 @@ export function headsFor(dModel: number): number {
   return 1;
 }
 
+export const ESTIMATE_CONSTANTS = {
+  byteVocabulary: 256,
+  parametersPerLayerWidthSquared: 12,
+  wasmCalibration: 1.7e10, // K · ms · params for the reference machine
+} as const;
+
 /** Total params: byte embeddings + position embeddings + ~12·d² per layer. */
 export function estimateParams(
   layers: number,
   dModel: number,
   ctx: number,
 ): number {
-  return 256 * dModel + ctx * dModel + layers * 12 * dModel * dModel;
+  return (
+    ESTIMATE_CONSTANTS.byteVocabulary * dModel +
+    ctx * dModel +
+    layers * ESTIMATE_CONSTANTS.parametersPerLayerWidthSquared * dModel * dModel
+  );
 }
 
 /**
  * Estimate tokens/sec for the WASM SIMD backend on this machine.
  * See header — derived from two empirical data points; expect ±2× accuracy.
  */
-const CALIBRATION = 1.7e10; // K · ms · params for the reference machine
 function estimateTokensPerSec(params: number, cpuProbeMs: number): number {
-  return CALIBRATION / (cpuProbeMs * Math.max(params, 1));
+  return (
+    ESTIMATE_CONSTANTS.wasmCalibration / (cpuProbeMs * Math.max(params, 1))
+  );
 }
 
 /**

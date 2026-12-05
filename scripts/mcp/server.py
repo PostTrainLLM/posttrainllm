@@ -193,7 +193,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.12.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.13.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -444,6 +444,35 @@ TOOLS = [
             "properties": {
                 "preset_id": {"type": "string", "minLength": 1, "maxLength": 40},
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "estimate_playground_training",
+        "description": (
+            "Size a custom browser Playground configuration. Returns estimated parameters, "
+            "attention heads, and a reference duration for single-threaded WASM at a 10 ms "
+            "CPU probe. WebGPU duration is unset. This does not start training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layers": {"type": "integer", "minimum": 1, "maximum": 24},
+                "model_width": {"type": "integer", "minimum": 48, "maximum": 1280},
+                "context_length": {"type": "integer", "minimum": 16, "maximum": 512},
+                "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
+                "max_steps": {"type": "integer", "minimum": 50, "maximum": 20000},
+                "backend": {"type": "string", "enum": ["wasm", "webgpu"]},
+            },
+            "required": [
+                "layers",
+                "model_width",
+                "context_length",
+                "batch_size",
+                "max_steps",
+                "backend",
+            ],
             "additionalProperties": False,
         },
     },
@@ -1040,15 +1069,19 @@ def _browse_learning_sessions(args: dict[str, Any]) -> dict[str, Any]:
     return {"revision": revision, "routes": summaries}
 
 
-def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
-    revision = _public_revision()
-    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
-    provenance = {
+def _playground_training_provenance(revision: str, cpu_probe_ms: int) -> dict[str, Any]:
+    return {
         "revision": revision,
         "source": _source_link(revision, PLAYGROUND_TRAINING_SOURCE),
         "playground_url": GALLERY_PLAYGROUND_URL,
-        "wasm_reference_cpu_probe_ms": registry["cpu_probe_ms"],
+        "wasm_reference_cpu_probe_ms": cpu_probe_ms,
     }
+
+
+def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    provenance = _playground_training_provenance(revision, registry["cpu_probe_ms"])
     preset_id = args.get("preset_id")
     if preset_id is None:
         return {"presets": registry["presets"], **provenance}
@@ -1056,6 +1089,36 @@ def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
         if preset["id"] == preset_id:
             return {"preset": preset, **provenance}
     return _tool_error("Playground training preset not found.")
+
+
+def _estimate_playground_training(args: dict[str, Any]) -> dict[str, Any]:
+    if args["backend"] not in ("wasm", "webgpu"):
+        return _tool_error("Choose the Playground wasm or webgpu backend.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    calibration = registry.get("custom_estimate")
+    if calibration is None:
+        return _tool_error("The cached public revision has no custom sizing data.")
+    width = args["model_width"]
+    heads = calibration["attention_heads_by_width"].get(str(width))
+    if heads is None:
+        return _tool_error("Choose a model width available in the browser Playground.")
+    context = args["context_length"]
+    params = (calibration["byte_vocabulary"] + context) * width + (
+        args["layers"] * calibration["parameters_per_layer_width_squared"] * width**2
+    )
+    cpu_probe_ms = registry["cpu_probe_ms"]
+    seconds = None
+    if args["backend"] == "wasm":
+        throughput = calibration["wasm_calibration"] / (cpu_probe_ms * params)
+        seconds = args["max_steps"] * args["batch_size"] * context / max(throughput, 1)
+    return {
+        "configuration": args,
+        "attention_heads": heads,
+        "estimated_parameters": params,
+        "wasm_reference_seconds": seconds,
+        **_playground_training_provenance(revision, cpu_probe_ms),
+    }
 
 
 def _prepare_kitchen_data(args: dict[str, Any]) -> dict[str, Any]:
@@ -2246,6 +2309,7 @@ TOOL_HANDLERS = {
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
     "browse_playground_training_presets": _browse_playground_training_presets,
+    "estimate_playground_training": _estimate_playground_training,
     "prepare_kitchen_data": _prepare_kitchen_data,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
