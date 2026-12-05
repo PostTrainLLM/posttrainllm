@@ -199,6 +199,14 @@ the host Mac. Pass `chip`, `ram_gb`, `disk_gb`, or `macos` to check a manual
 configuration. The connector uses public metadata and bounded header reads,
 keeps tokens out of the child environment, and omits raw verification receipts.
 
+Add `--native-gallery-sampling` with a trusted CLI that supports
+`sample --json-stdin` to enable `sample_gallery_model`. Pass a bundled model ID
+from `browse_gallery_catalog`, a prompt up to 512 UTF-8 bytes and optionally
+`max_tokens` from 1 to 64. The server reads the model from the cached public
+Git revision and gives the native sampler the prompt through a local socket.
+The reply includes the continuation, emitted token count and pinned model
+source. The sampler runs on this Mac with greedy decoding.
+
 The same native CLI opt-in enables `compare_eval_results` when
 `/dev/fd` is available. Supply E0 evaluation rows in `jsonl` and optionally
 `second_jsonl`. Use `group_by` to choose `model`, `step`, or `task`.
