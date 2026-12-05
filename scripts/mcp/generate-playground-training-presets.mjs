@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { ESTIMATE_CONSTANTS } from "../../browser/src/sizing-estimate.ts";
 import {
   PRESETS,
   estimateParams,
@@ -39,9 +40,40 @@ const presets = PRESETS.map((preset) => ({
       : null,
   note: preset.note,
 }));
+const form = await readFile(
+  new URL("../../browser/src/content/public/playground.html", import.meta.url),
+  "utf8",
+);
+const modelWidthSelect = form.match(/<select id="dModel">([\s\S]*?)<\/select>/);
+if (!modelWidthSelect)
+  throw new Error("Missing Playground model width picker.");
+const formWidths = Array.from(
+  modelWidthSelect[1].matchAll(/<option value="(\d+)"/g),
+  ([, width]) => Number(width),
+);
+if (!formWidths.length)
+  throw new Error("Missing Playground model width options.");
+const modelWidths = new Set([
+  ...formWidths,
+  ...PRESETS.map(({ dModel }) => dModel),
+]);
+const customEstimate = {
+  byte_vocabulary: ESTIMATE_CONSTANTS.byteVocabulary,
+  parameters_per_layer_width_squared:
+    ESTIMATE_CONSTANTS.parametersPerLayerWidthSquared,
+  wasm_calibration: ESTIMATE_CONSTANTS.wasmCalibration,
+  attention_heads_by_width: Object.fromEntries(
+    [...modelWidths].map((width) => [width, headsFor(width)]),
+  ),
+};
 const json =
   JSON.stringify(
-    { schema_version: 1, cpu_probe_ms: cpuProbeMs, presets },
+    {
+      schema_version: 1,
+      cpu_probe_ms: cpuProbeMs,
+      presets,
+      custom_estimate: customEstimate,
+    },
     null,
     2,
   ) + "\n";

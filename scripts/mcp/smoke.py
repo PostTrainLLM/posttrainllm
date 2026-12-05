@@ -2,6 +2,7 @@
 """Bounded end-to-end stdio protocol smoke for the local PostTrainLLM MCP."""
 
 import json
+import math
 import runpy
 import subprocess
 import sys
@@ -110,7 +111,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 24
+DEFAULT_TOOL_COUNT = 25
 
 
 def _check_modern() -> None:
@@ -137,6 +138,7 @@ def _check_modern() -> None:
         "browse_saved_evaluations",
         "browse_gallery_catalog",
         "browse_playground_training_presets",
+        "estimate_playground_training",
         "prepare_kitchen_data",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
@@ -560,6 +562,7 @@ def _check_evidence_snapshot() -> None:
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
+        _check_playground_custom_estimate(server, revision, meta)
         _check_learning_sessions(server, revision, meta)
         _check_kitchen_data(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
@@ -625,6 +628,53 @@ def _check_playground_training_presets(
     assert large["preset"]["max_steps"] == 50
     assert gpu["preset"]["recommended_backend"] == "webgpu"
     assert gpu["preset"]["wasm_reference_seconds"] is None
+    assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_playground_custom_estimate(
+    server: Path, revision: str, meta: object
+) -> None:
+    tool = "estimate_playground_training"
+    args = {
+        "layers": 5,
+        "model_width": 144,
+        "context_length": 80,
+        "batch_size": 8,
+        "max_steps": 400,
+        "backend": "wasm",
+    }
+    gpu_args = {**args, "backend": "webgpu"}
+    behemoth_args = {
+        **args,
+        "layers": 24,
+        "model_width": 1280,
+        "context_length": 512,
+        "batch_size": 1,
+        "max_steps": 50,
+    }
+    calls = [
+        (tool, args),
+        (tool, gpu_args),
+        (tool, behemoth_args),
+        (tool, {**args, "model_width": 64}),
+        (tool, {**args, "backend": "cpu"}),
+        (tool, {**args, "layers": True}),
+        (tool, {**args, "max_steps": 49}),
+        (tool, {**args, "start": True}),
+        (tool, {}),
+    ]
+    replies = [reply["result"] for reply in _call_snapshot_tools(server, meta, calls)]
+    wasm, gpu, behemoth = (reply["structuredContent"] for reply in replies[:3])
+    assert wasm["configuration"] == args
+    assert wasm["revision"] == gpu["revision"] == behemoth["revision"] == revision
+    assert wasm["source"].endswith(f"/blob/{revision}/browser/src/sizing.ts")
+    assert wasm["estimated_parameters"] == gpu["estimated_parameters"] == 1_292_544
+    assert wasm["attention_heads"] == gpu["attention_heads"] == 3
+    assert wasm["wasm_reference_cpu_probe_ms"] == 10
+    assert math.isclose(wasm["wasm_reference_seconds"], 194.64192)
+    assert gpu["wasm_reference_seconds"] is None
+    assert behemoth["attention_heads"] == 20
+    assert behemoth["estimated_parameters"] == 472_842_240
     assert all(reply["isError"] for reply in replies[3:])
 
 
