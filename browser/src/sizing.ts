@@ -11,6 +11,8 @@
  * and we scale linearly by the inverse of the probe.
  */
 
+import { ESTIMATE_CONSTANTS } from "./sizing-estimate.ts";
+
 export interface Preset {
   id: string;
   label: string;
@@ -156,12 +158,6 @@ export function headsFor(dModel: number): number {
   if (dModel % 3 === 0) return 3;
   return 1;
 }
-
-export const ESTIMATE_CONSTANTS = {
-  byteVocabulary: 256,
-  parametersPerLayerWidthSquared: 12,
-  wasmCalibration: 1.7e10, // K · ms · params for the reference machine
-} as const;
 
 /** Total params: byte embeddings + position embeddings + ~12·d² per layer. */
 export function estimateParams(

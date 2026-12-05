@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { ESTIMATE_CONSTANTS } from "../../browser/src/sizing-estimate.ts";
 import {
-  ESTIMATE_CONSTANTS,
   PRESETS,
   estimateParams,
   estimateTrainSeconds,
