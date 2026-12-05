@@ -126,6 +126,10 @@ test("client-style stdio config launches the local server and reads synthetic ru
     const fixtureServer = path.join(root, "scripts", "mcp", "server.py");
     mkdirSync(path.dirname(fixtureServer), { recursive: true });
     writeFileSync(fixtureServer, readFileSync(SERVER));
+    writeFileSync(
+      path.join(path.dirname(fixtureServer), "checkpoint_header.py"),
+      readFileSync(new URL("./checkpoint_header.py", import.meta.url)),
+    );
     const runs = path.join(root, "runs", "synthetic-client-run");
     mkdirSync(runs, { recursive: true });
     writeFileSync(
