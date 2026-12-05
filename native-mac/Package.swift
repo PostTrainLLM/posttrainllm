@@ -55,6 +55,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/sass-maker/ui-library", revision: "580a30e6dac470bbf45c9c4661c76169715cf538"),
+        // First-party foreground session measurement for the opt-in Mac app setting.
+        .package(url: "https://github.com/sass-maker/app-health", exact: "0.1.0"),
         // MLX-Swift — Apple ML primitives for Apple Silicon. Pinned to a
         // recent stable; bump the lower bound as the API stabilises.
         .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.31.4"),
@@ -196,6 +198,7 @@ let package = Package(
             name: "TinyGPTApp",
             dependencies: [
                 .product(name: "SaaSMakerUI", package: "ui-library"),
+                .product(name: "AppHealth", package: "app-health"),
                 "TinyGPTIO",
                 "TinyGPTModel",
                 "TinyGPTCheck",
@@ -204,6 +207,10 @@ let package = Package(
                 .product(name: "MLXRandom", package: "mlx-swift"),
             ]
         ),
+        .testTarget(name: "TinyGPTAppTests", dependencies: [
+            "TinyGPTApp",
+            .product(name: "AppHealth", package: "app-health"),
+        ]),
         .testTarget(
             name: "TinyGPTIOTests",
             dependencies: ["TinyGPTIO"],
