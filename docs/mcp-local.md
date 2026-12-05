@@ -28,6 +28,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises 27 tools by defaul
 - `read_experiment_evidence`
 - `browse_studies` and `browse_learning_artifacts`
 - `browse_benchmarks`
+- `inspect_benchmark_replay`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
 - `inspect_playground_checkpoint`
@@ -69,6 +70,15 @@ status. Pass a benchmark ID to see the protocol, qualification and section names
 Pass a section to read bounded JSON text from the retained report, including
 game replays or Chess's candidate model matrix. Follow `next_offset` to read
 another page, and use the pinned `source` link to verify the exact evidence.
+
+`inspect_benchmark_replay` opens one position from a public benchmark without
+running a model. Pass the benchmark ID alone for its selectors. For Chess,
+use `puzzle` with the listed model ID and puzzle index, or `match` with the
+match index and frame. Use `episode` for 2048 with an episode index and frame,
+including its terminal board, or `game` for one Arena panel. Index and frame
+arguments start at zero. Use `download` for a pinned JSON resource with its
+byte count and checksum. It is the retained JSON used by the browser. Its
+formatting can differ from the browser's generated download.
 
 `browse_saved_evaluations` lists published results from the Mac Eval archive.
 Pass a listed slug to page through scores, sample counts, checkpoint steps,

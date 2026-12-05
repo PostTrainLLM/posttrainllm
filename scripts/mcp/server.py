@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -208,7 +209,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.15.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.16.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -384,6 +385,41 @@ TOOLS = [
                 "section": {"type": "string", "maxLength": 100},
                 **EVIDENCE_PAGE,
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "inspect_benchmark_replay",
+        "description": (
+            "List the published Chess, 2048, or Arena replay selectors, then "
+            "inspect one exact puzzle, match ply, 2048 frame, or Arena game. "
+            "Indices and frames start at zero. Use download for the pinned JSON. "
+            "This reads prerecorded evidence and does not run a model or game."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "benchmark_id": {
+                    "type": "string",
+                    "enum": ["chess", "game-2048", "arena"],
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "catalog",
+                        "puzzle",
+                        "match",
+                        "episode",
+                        "game",
+                        "download",
+                    ],
+                },
+                "model_id": {"type": "string", "maxLength": 100},
+                "entry_index": {"type": "integer", "minimum": 0, "maximum": 10000},
+                "frame": {"type": "integer", "minimum": 0, "maximum": 10000},
+            },
+            "required": ["benchmark_id"],
             "additionalProperties": False,
         },
     },
@@ -744,7 +780,7 @@ def _tool_error(message: str) -> dict[str, Any]:
 
 
 def _tool_success(
-    result: dict[str, Any], *, embed_download: bool = False
+    result: dict[str, Any], *, embed_download: bool = False, link_download: bool = False
 ) -> dict[str, Any]:
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     content: list[dict[str, Any]] = [{"type": "text", "text": encoded}]
@@ -757,6 +793,16 @@ def _tool_success(
                     "mimeType": download["mime_type"],
                     "text": download["text"],
                 },
+            }
+        )
+    if link_download and (download := result.get("download")):
+        content.append(
+            {
+                "type": "resource_link",
+                "uri": download["url"],
+                "name": download["filename"],
+                "mimeType": download["mime_type"],
+                "size": download["bytes"],
             }
         )
     return {
@@ -1062,6 +1108,40 @@ def _browse_benchmarks(args: dict[str, Any]) -> dict[str, Any]:
         "source": source,
         "revision": revision,
         **_excerpt(text, args),
+    }
+
+
+def _inspect_benchmark_replay(args: dict[str, Any]) -> dict[str, Any]:
+    import benchmark_replay
+
+    benchmark_id = args["benchmark_id"]
+    if benchmark_id not in BENCHMARK_REPORTS:
+        return _tool_error("Benchmark not found.")
+    revision = _public_revision()
+    title, path = BENCHMARK_REPORTS[benchmark_id]
+    raw = _tracked_text(revision, path).encode("utf-8")
+    report = json.loads(raw)
+    try:
+        selection = benchmark_replay.select_replay(benchmark_id, report, args)
+    except ValueError as error:
+        return _tool_error(str(error))
+    mode = args.get("mode", "catalog")
+    return {
+        "benchmark_id": benchmark_id,
+        "title": title,
+        "status": report.get("benchmark", report)["status"],
+        "mode": mode,
+        "public_url": f"{BENCHMARKS_URL}/{benchmark_id}",
+        "source": _source_link(revision, path),
+        "revision": revision,
+        "download": {
+            "filename": benchmark_replay.DOWNLOAD_NAMES[benchmark_id],
+            "mime_type": "application/json",
+            "url": f"https://raw.githubusercontent.com/PostTrainLLM/posttrainllm/{revision}/{path}",
+            "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        },
+        **selection,
     }
 
 
@@ -2453,6 +2533,7 @@ TOOL_HANDLERS = {
     "browse_studies": _browse_studies,
     "browse_learning_artifacts": _browse_learning_artifacts,
     "browse_benchmarks": _browse_benchmarks,
+    "inspect_benchmark_replay": _inspect_benchmark_replay,
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
     "inspect_playground_checkpoint": _inspect_playground_checkpoint,
@@ -2509,7 +2590,12 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
     return (
         result
         if result.get("isError")
-        else _tool_success(result, embed_download=name == "prepare_kitchen_data")
+        else _tool_success(
+            result,
+            embed_download=name == "prepare_kitchen_data",
+            link_download=name == "inspect_benchmark_replay"
+            and arguments.get("mode") == "download",
+        )
     )
 
 
