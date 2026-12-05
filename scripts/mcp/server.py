@@ -20,6 +20,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, urlencode
 
+import checkpoint_header
+
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
 PATH_REGISTRY = ROOT / "docs/learn/path-registry.json"
@@ -206,7 +208,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.14.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.15.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -498,6 +500,27 @@ TOOLS = [
             "required": [*PLAYGROUND_TRAINING_CONFIG, "learning_rate"],
             "additionalProperties": False,
         },
+    },
+    {
+        "name": "inspect_playground_checkpoint",
+        "description": (
+            "Read the Playground configuration and loss history from a tracked gallery "
+            "model or the base64 prefix plus JSON header of your saved TGPT file. "
+            "Provide exactly one source. This never reads caller paths, returns corpus "
+            "or sample text, validates weights, or runs the model."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model_id": {"type": "string", "maxLength": 100},
+                "header_base64": {
+                    "type": "string",
+                    "maxLength": checkpoint_header.MAX_PREFIX_BASE64,
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
     },
     {
         "name": "browse_gallery_leaderboard",
@@ -892,7 +915,7 @@ def _public_revision() -> str:
     return _git("rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
 
 
-def _tracked_text(revision: str, name: str) -> str:
+def _tracked_blob(revision: str, name: str) -> str:
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or str(path) != name:
         raise ValueError("Evidence path is not repository relative")
@@ -906,7 +929,11 @@ def _tracked_text(revision: str, name: str) -> str:
     mode, kind, object_id = fields
     if mode not in {b"100644", b"100755"} or kind != b"blob":
         raise ValueError("Published source is not a regular file")
-    blob = object_id.decode("ascii")
+    return object_id.decode("ascii")
+
+
+def _tracked_text(revision: str, name: str) -> str:
+    blob = _tracked_blob(revision, name)
     if int(_git("cat-file", "-s", blob)) > MAX_EVIDENCE_BYTES:
         raise ValueError("Published source exceeds the evidence size limit")
     return _git("cat-file", "blob", blob).decode("utf-8")
@@ -1382,6 +1409,61 @@ def _browse_gallery_catalog(args: dict[str, Any]) -> dict[str, Any]:
     if model is None:
         return _tool_error("Gallery model not found.")
     return {**result, "model": model}
+
+
+def _gallery_checkpoint(model_id: str) -> dict[str, Any]:
+    if not PUBLIC_SLUG.fullmatch(model_id):
+        raise ValueError("Invalid gallery model ID.")
+    revision = _public_revision()
+    manifest = json.loads(_tracked_text(revision, GALLERY_MANIFEST))
+    model = _find(manifest["models"], model_id)
+    if model is None:
+        raise ValueError("Gallery model not found.")
+    result = {
+        "source_kind": "tracked_gallery",
+        "model_id": model_id,
+        "revision": revision,
+    }
+    filename = model.get("file")
+    if not isinstance(filename, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{0,98}\.(?:bin|tinygpt)", filename
+    ):
+        return {**result, "availability": "not_tracked"}
+    path = f"browser/public/gallery/{filename}"
+    try:
+        blob = _tracked_blob(revision, path)
+    except ValueError:
+        return {**result, "availability": "not_tracked"}
+    size = int(_git("cat-file", "-s", blob))
+    prefix = checkpoint_header.tracked_prefix(ROOT, blob, size)
+    return {
+        **result,
+        "availability": "available",
+        "file_bytes": size,
+        "artifact": f"https://posttrainllm.com/gallery/{filename}",
+        "source": _source_link(revision, path),
+        **checkpoint_header.inspect_prefix(prefix, file_bytes=size),
+    }
+
+
+def _inspect_playground_checkpoint(args: dict[str, Any]) -> dict[str, Any]:
+    if len(args) != 1:
+        return _tool_error("Provide exactly one gallery model ID or checkpoint header.")
+    if "model_id" in args:
+        try:
+            return _gallery_checkpoint(args["model_id"])
+        except ValueError as error:
+            return _tool_error(str(error))
+        except (OSError, subprocess.SubprocessError, RecursionError):
+            return _tool_error("Could not read the tracked checkpoint header.")
+    try:
+        prefix = checkpoint_header.decode_prefix_base64(args["header_base64"])
+        return {
+            "source_kind": "supplied_header",
+            **checkpoint_header.inspect_prefix(prefix),
+        }
+    except ValueError as error:
+        return _tool_error(str(error))
 
 
 def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
@@ -2373,6 +2455,7 @@ TOOL_HANDLERS = {
     "browse_benchmarks": _browse_benchmarks,
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
+    "inspect_playground_checkpoint": _inspect_playground_checkpoint,
     "browse_playground_training_presets": _browse_playground_training_presets,
     "estimate_playground_training": _estimate_playground_training,
     "prepare_playground_config_link": _prepare_playground_config_link,

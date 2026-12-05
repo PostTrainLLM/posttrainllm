@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Bounded end-to-end stdio protocol smoke for the local PostTrainLLM MCP."""
 
+import base64
 import json
 import math
 import runpy
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,13 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
 FACTORY_OPT_IN = "--local-factory-status"
+
+
+def _copy_server(server: Path) -> None:
+    server.write_bytes(SERVER.read_bytes())
+    (server.parent / "checkpoint_header.py").write_bytes(
+        (SERVER.parent / "checkpoint_header.py").read_bytes()
+    )
 
 
 def _modern_requests() -> list[dict[str, object]]:
@@ -112,7 +121,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 26
+DEFAULT_TOOL_COUNT = 27
 
 
 def _check_modern() -> None:
@@ -138,6 +147,7 @@ def _check_modern() -> None:
         "browse_benchmarks",
         "browse_saved_evaluations",
         "browse_gallery_catalog",
+        "inspect_playground_checkpoint",
         "browse_playground_training_presets",
         "estimate_playground_training",
         "prepare_playground_config_link",
@@ -409,6 +419,9 @@ def _check_legacy() -> None:
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
+    gallery = root / "browser/public/gallery/shakespeare.bin"
+    gallery.parent.mkdir(parents=True, exist_ok=True)
+    gallery.write_bytes(_checkpoint_fixture() + b"PRIVATE-MODEL-WEIGHTS")
     for name in (
         "docs/studies/registry.json",
         "docs/learn/artifact-journey.json",
@@ -440,6 +453,9 @@ def _seed_dossier_catalogs(root: Path) -> None:
 
 
 def _replace_unpublished_evidence(root: Path) -> None:
+    (root / "browser/public/gallery/shakespeare.bin").write_bytes(
+        b"PRIVATE-UNPUBLISHED-CHECKPOINT"
+    )
     docs = root / "docs"
     (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
@@ -481,7 +497,7 @@ def _check_evidence_snapshot() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         docs = root / "docs"
         docs.mkdir()
         source = docs / "public.md"
@@ -563,6 +579,7 @@ def _check_evidence_snapshot() -> None:
         _check_benchmarks(server, revision, meta)
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
+        _check_playground_checkpoint(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
         _check_playground_custom_estimate(server, revision, meta)
         _check_playground_share_link(server, revision, meta)
@@ -897,6 +914,97 @@ def _check_gallery_catalog(server: Path, revision: str, meta: object) -> None:
     assert detail["structuredContent"]["model"] == expected
     assert detail["structuredContent"]["source"] == browse["source"]
     assert all(result["isError"] is True for result in invalid)
+
+
+def _checkpoint_fixture(**extras) -> bytes:
+    value = {
+        "version": 2,
+        "config": {
+            "backend": "wasm",
+            "ctx": 256,
+            "layers": 12,
+            "heads": 8,
+            "dModel": 256,
+            "dMlp": 1024,
+            "batchSize": 8,
+            "corpus": "PRIVATE-CONFIG-CORPUS",
+        },
+        "weightDtype": "fp16",
+        "includesOptimizerState": False,
+        "stateByteLength": len(b"PRIVATE-MODEL-WEIGHTS"),
+        "corpus": "PRIVATE-TRAINING-CORPUS",
+        "sample": "PRIVATE-CHECKPOINT-SAMPLE",
+        "lossHistory": [
+            {"step": 0, "train": 5.55, "val": 5.6},
+            {"step": 4990, "train": 1.3, "val": 1.36},
+            {"step": 5000, "train": 1.22, "val": None},
+        ],
+        "finalLoss": {"step": 5000, "train": 1.220048, "val": None},
+        **extras,
+    }
+    metadata = json.dumps(value).encode()
+    return struct.pack("<4sII", b"TGPT", value["version"], len(metadata)) + metadata
+
+
+def _check_playground_checkpoint(server: Path, revision: str, meta: object) -> None:
+    tool = "inspect_playground_checkpoint"
+
+    def inline(data: bytes) -> dict[str, str]:
+        return {"header_base64": base64.b64encode(data).decode()}
+
+    prefix = _checkpoint_fixture()
+    inputs = [
+        {"model_id": "shakespeare"},
+        inline(prefix),
+        inline(_checkpoint_fixture(version=1, lossHistory=[])),
+        {"model_id": "flagship-huge"},
+        {"model_id": "../private"},
+        {"path": "/private/checkpoint.tinygpt"},
+        {"model_id": "shakespeare", **inline(prefix)},
+        inline(prefix + b"PRIVATE-MODEL-WEIGHTS"),
+        inline(b"FAIL" + prefix[4:]),
+        inline(_checkpoint_fixture(lossHistory=[{"step": 0, "train": True}])),
+        inline(struct.pack("<4sII", b"TGPT", 2, 1_000_001)),
+        {"header_base64": "not base64"},
+    ]
+    replies = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server, meta, [(tool, item) for item in inputs]
+        )
+    ]
+    public, supplied, v1, unavailable = (
+        reply["structuredContent"] for reply in replies[:4]
+    )
+    assert public["revision"] == revision and public["availability"] == "available"
+    assert public["source"].endswith(
+        f"/blob/{revision}/browser/public/gallery/shakespeare.bin"
+    )
+    assert public["file_bytes"] == len(prefix) + len(b"PRIVATE-MODEL-WEIGHTS")
+    assert public["configuration"]["dModel"] == 256
+    assert public["configuration"]["layers"] == 12
+    assert public["format"]["weight_dtype"] == "fp16"
+    assert public["training"]["final_loss"] == {
+        "step": 5000,
+        "train": 1.220048,
+        "val": None,
+    }
+    assert public["training"]["best_validation"] == {"step": 4990, "loss": 1.36}
+    assert public["training"]["history"][-1] == {
+        "step": 5000,
+        "train": 1.22,
+        "val": None,
+    }
+    assert (
+        public["weights_validated"] is False and supplied["weights_validated"] is False
+    )
+    assert supplied["training"] == public["training"] and "file_bytes" not in supplied
+    assert v1["format"]["version"] == 1 and v1["training"]["history"] == []
+    assert (
+        unavailable["availability"] == "not_tracked" and "training" not in unavailable
+    )
+    assert all(reply.get("isError") is True for reply in replies[4:])
+    assert "PRIVATE-" not in json.dumps(replies)
 
 
 def _check_mac_release(server: Path, revision: str, meta: object) -> None:
@@ -1429,7 +1537,7 @@ def _check_run_limit(meta: dict[str, Any]) -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         runs = root / "runs"
         runs.mkdir()
         for index in range(501):
@@ -1445,7 +1553,7 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
             0
         ]
@@ -1458,7 +1566,7 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
 def _write_fixture_server(root: Path) -> Path:
     server = root / "scripts/mcp/server.py"
     server.parent.mkdir(parents=True)
-    server.write_bytes(SERVER.read_bytes())
+    _copy_server(server)
     return server
 
 
@@ -1519,7 +1627,7 @@ def _check_factory_runs() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         _seed_factory_run_fixtures(root)
         requests = _factory_run_requests(meta)
         list_request = {**_modern_requests()[1], "id": 100}
@@ -1600,7 +1708,7 @@ def _check_factory_scorecards() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
 
         comparable = _seed_factory_scorecard_receipts(
             root, "fixture-comparable", "suite-a", 0.75

@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 26 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 27 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
@@ -30,6 +30,7 @@ The server uses MCP's stdio JSON-RPC transport and advertises 26 tools by defaul
 - `browse_benchmarks`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
+- `inspect_playground_checkpoint`
 - `browse_playground_training_presets`, `estimate_playground_training`, and `prepare_playground_config_link`
 - `prepare_kitchen_data`
 - `browse_public_artifacts`
@@ -77,6 +78,20 @@ metrics, and baseline markers. Sources pin the public Git revision.
 `model_id` for its exact manifest entry with its model, corpus, sample, and
 published benchmark fields where available. The response links to the public
 manifest and pins the source revision.
+
+Use `inspect_playground_checkpoint` to read the saved model configuration,
+final loss, best observed validation point, and loss chart from a tracked
+gallery `model_id`. For a checkpoint you saved, instead supply the 12-byte
+TGPT prefix followed by its complete JSON header as standard
+`header_base64`. The prefix stores the header byte length as a little-endian
+uint32 at offset eight. Do not pass the remaining state bytes. The header
+limit is 1 MB. Checkpoints without a tracked blob report `not_tracked`
+rather than falling back to an unpinned copy.
+
+This is a metadata view. It never opens a caller-selected path or expands
+weights. A supplied header cannot prove the rest of the file exists. Corpus
+and sample text are omitted, and unknown loss or validation values remain
+null. Nothing is trained or generated.
 
 `browse_playground_training_presets` lists the built-in options in the browser
 Playground's size picker, or looks up one by `preset_id`. It returns the
