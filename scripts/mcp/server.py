@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
@@ -59,6 +59,19 @@ KITCHEN_LESSON = "configs/llm-kitchen-lesson.json"
 KITCHEN_URL = "https://posttrainllm.com/articles/how-to-cook-an-llm"
 PLAYGROUND_TRAINING_PRESETS = "scripts/mcp/playground-training-presets.json"
 PLAYGROUND_TRAINING_SOURCE = "browser/src/sizing.ts"
+PLAYGROUND_SHARE_SOURCE = "browser/src/playground-share.ts"
+PLAYGROUND_TRAINING_CONFIG = {
+    "layers": {"type": "integer", "minimum": 1, "maximum": 24},
+    "model_width": {"type": "integer", "minimum": 48, "maximum": 1280},
+    "context_length": {"type": "integer", "minimum": 16, "maximum": 512},
+    "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
+    "max_steps": {"type": "integer", "minimum": 50, "maximum": 20000},
+    "backend": {"type": "string", "enum": ["wasm", "webgpu"]},
+}
+PLAYGROUND_CUSTOM_DATASET_FIELDS = ("hf_dataset", "hf_config", "hf_split", "hf_column")
+HF_DATASET_ID = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?"
+)
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 REPORT_CARD_DIRECTORY = "browser/public/report-cards"
@@ -193,7 +206,7 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.13.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.14.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
@@ -457,22 +470,32 @@ TOOLS = [
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
+            "properties": PLAYGROUND_TRAINING_CONFIG,
+            "required": list(PLAYGROUND_TRAINING_CONFIG),
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "prepare_playground_config_link",
+        "description": (
+            "Prepare a PostTrainLLM Playground link with the selected hyperparameters and an "
+            "optional public Hugging Face dataset reference. Accepts either a curated dataset_id "
+            "or hf_dataset with optional config, split and column. The tool does not fetch the "
+            "dataset, include corpus text, or start training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
             "properties": {
-                "layers": {"type": "integer", "minimum": 1, "maximum": 24},
-                "model_width": {"type": "integer", "minimum": 48, "maximum": 1280},
-                "context_length": {"type": "integer", "minimum": 16, "maximum": 512},
-                "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
-                "max_steps": {"type": "integer", "minimum": 50, "maximum": 20000},
-                "backend": {"type": "string", "enum": ["wasm", "webgpu"]},
+                **PLAYGROUND_TRAINING_CONFIG,
+                "learning_rate": {"type": "number", "minimum": 0.0001, "maximum": 0.02},
+                "dataset_id": {"type": "string", "maxLength": 80},
+                **{
+                    name: {"type": "string", "maxLength": 128}
+                    for name in PLAYGROUND_CUSTOM_DATASET_FIELDS
+                },
             },
-            "required": [
-                "layers",
-                "model_width",
-                "context_length",
-                "batch_size",
-                "max_steps",
-                "backend",
-            ],
+            "required": [*PLAYGROUND_TRAINING_CONFIG, "learning_rate"],
             "additionalProperties": False,
         },
     },
@@ -1118,6 +1141,45 @@ def _estimate_playground_training(args: dict[str, Any]) -> dict[str, Any]:
         "estimated_parameters": params,
         "wasm_reference_seconds": seconds,
         **_playground_training_provenance(revision, cpu_probe_ms),
+    }
+
+
+def _prepare_playground_config_link(args: dict[str, Any]) -> dict[str, Any]:
+    if args["backend"] not in ("wasm", "webgpu"):
+        return _tool_error("Choose the Playground wasm or webgpu backend.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    share = registry.get("share")
+    if share is None:
+        return _tool_error("The cached public revision has no Playground share data.")
+    if (
+        str(args["model_width"])
+        not in registry["custom_estimate"]["attention_heads_by_width"]
+    ):
+        return _tool_error("Choose a model width available in the browser Playground.")
+    query = {url_key: args[name] for name, url_key in share["query_fields"].items()}
+    custom_inputs = args.keys() & PLAYGROUND_CUSTOM_DATASET_FIELDS
+    if "dataset_id" in args:
+        if custom_inputs or args["dataset_id"] not in share["curated_dataset_ids"]:
+            return _tool_error(
+                "Choose one curated dataset or provide a custom public dataset."
+            )
+        query["hf"] = args["dataset_id"]
+    elif custom_inputs:
+        dataset = args.get("hf_dataset", "").strip()
+        if not HF_DATASET_ID.fullmatch(dataset):
+            return _tool_error("A valid public Hugging Face dataset ID is required.")
+        query.update(
+            hf="custom",
+            hfDataset=dataset,
+            hfConfig=args.get("hf_config", "").strip() or "default",
+            hfSplit=args.get("hf_split", "").strip() or "train",
+            hfColumn=args.get("hf_column", "").strip() or "text",
+        )
+    return {
+        "url": f"{GALLERY_PLAYGROUND_URL}?{urlencode(query)}",
+        "revision": revision,
+        "source": _source_link(revision, PLAYGROUND_SHARE_SOURCE),
     }
 
 
@@ -2310,6 +2372,7 @@ TOOL_HANDLERS = {
     "browse_gallery_catalog": _browse_gallery_catalog,
     "browse_playground_training_presets": _browse_playground_training_presets,
     "estimate_playground_training": _estimate_playground_training,
+    "prepare_playground_config_link": _prepare_playground_config_link,
     "prepare_kitchen_data": _prepare_kitchen_data,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
@@ -2354,6 +2417,11 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
             return _tool_error(f"Invalid value for {field}.")
         if rule["type"] == "integer" and (
             type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
+        ):
+            return _tool_error(f"Invalid value for {field}.")
+        if rule["type"] == "number" and (
+            type(value) not in (int, float)
+            or not rule["minimum"] <= value <= rule["maximum"]
         ):
             return _tool_error(f"Invalid value for {field}.")
     result = TOOL_HANDLERS[name](arguments)

@@ -1,5 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { HF_CATALOG } from "../../browser/src/datasets.ts";
+import { PLAYGROUND_SHARE_FIELDS } from "../../browser/src/playground-share.ts";
 import { ESTIMATE_CONSTANTS } from "../../browser/src/sizing-estimate.ts";
 import {
   PRESETS,
@@ -73,6 +75,10 @@ const json =
       cpu_probe_ms: cpuProbeMs,
       presets,
       custom_estimate: customEstimate,
+      share: {
+        query_fields: PLAYGROUND_SHARE_FIELDS,
+        curated_dataset_ids: HF_CATALOG.map(({ id }) => id),
+      },
     },
     null,
     2,

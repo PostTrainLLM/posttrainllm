@@ -152,5 +152,35 @@
       "384": 12,
       "1280": 20
     }
+  },
+  "share": {
+    "query_fields": {
+      "layers": "layers",
+      "model_width": "dModel",
+      "context_length": "ctx",
+      "max_steps": "maxSteps",
+      "batch_size": "batch",
+      "learning_rate": "lr",
+      "backend": "backend"
+    },
+    "curated_dataset_ids": [
+      "tinystories",
+      "tinystories-v2",
+      "tiny-shakespeare",
+      "simplewiki",
+      "wikipedia-en",
+      "wikitext-2",
+      "wikitext-103",
+      "quotes",
+      "imdb",
+      "ag-news",
+      "dolly-15k",
+      "pg19",
+      "openwebtext-10k",
+      "lyrics",
+      "github-python",
+      "recipes",
+      "poetry"
+    ]
   }
 }

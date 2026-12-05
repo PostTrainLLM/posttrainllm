@@ -201,13 +201,17 @@ export const HF_CATALOG: HfDataset[] = [
 
 const SERVER = "https://datasets-server.huggingface.co";
 
+type HfFetchErrorKind =
+  "auth" | "not-found" | "ratelimit" | "network" | "empty" | "other";
+
 export class HfFetchError extends Error {
-  constructor(
-    message: string,
-    public readonly kind: "auth" | "not-found" | "ratelimit" | "network" | "empty" | "other",
-    public readonly status?: number,
-  ) {
+  readonly kind: HfFetchErrorKind;
+  readonly status?: number;
+
+  constructor(message: string, kind: HfFetchErrorKind, status?: number) {
     super(message);
+    this.kind = kind;
+    this.status = status;
     this.name = "HfFetchError";
   }
 }
@@ -237,7 +241,11 @@ function diagnoseStatus(status: number, dataset: string): HfFetchError {
       "ratelimit",
       429,
     );
-  return new HfFetchError(`dataset server returned HTTP ${status}`, "other", status);
+  return new HfFetchError(
+    `dataset server returned HTTP ${status}`,
+    "other",
+    status,
+  );
 }
 
 /**
