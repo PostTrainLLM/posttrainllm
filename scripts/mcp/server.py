@@ -1145,6 +1145,9 @@ def _estimate_playground_training(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _prepare_playground_config_link(args: dict[str, Any]) -> dict[str, Any]:
+    learning_rate = args["learning_rate"]
+    if type(learning_rate) not in (int, float) or not 0.0001 <= learning_rate <= 0.02:
+        return _tool_error("Choose a learning rate between 0.0001 and 0.02.")
     if args["backend"] not in ("wasm", "webgpu"):
         return _tool_error("Choose the Playground wasm or webgpu backend.")
     revision = _public_revision()
@@ -2417,11 +2420,6 @@ def _tool_call(name: Any, arguments: Any) -> dict[str, Any]:
             return _tool_error(f"Invalid value for {field}.")
         if rule["type"] == "integer" and (
             type(value) is not int or not rule["minimum"] <= value <= rule["maximum"]
-        ):
-            return _tool_error(f"Invalid value for {field}.")
-        if rule["type"] == "number" and (
-            type(value) not in (int, float)
-            or not rule["minimum"] <= value <= rule["maximum"]
         ):
             return _tool_error(f"Invalid value for {field}.")
     result = TOOL_HANDLERS[name](arguments)
