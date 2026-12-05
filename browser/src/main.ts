@@ -26,6 +26,7 @@ import {
   type ModelRecommendation,
 } from "./runtime_detect";
 import { initPopovers } from "./popover";
+import { PLAYGROUND_SHARE_FIELDS } from "./playground-share";
 import {
   PRESETS,
   estimateParams,
@@ -1301,21 +1302,25 @@ function populatePresetOptions(): void {
 }
 populatePresetOptions();
 
+function applyModelWidth(value: string): boolean {
+  const select = byId<HTMLSelectElement>("dModel");
+  if (!Array.from(select.options).some((option) => option.value === value)) {
+    if (!PRESETS.some((preset) => String(preset.dModel) === value))
+      return false;
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.appendChild(option);
+  }
+  select.value = value;
+  return true;
+}
+
 function applyPreset(id: string): void {
   const preset = PRESETS.find((p) => p.id === id);
   if (!preset) return;
   byId<HTMLInputElement>("layers").value = String(preset.layers);
-  // Make sure the d_model exists in the <select>; if not, add an option.
-  const dSel = byId<HTMLSelectElement>("dModel");
-  if (
-    !Array.from(dSel.options).some((o) => o.value === String(preset.dModel))
-  ) {
-    const opt = document.createElement("option");
-    opt.value = String(preset.dModel);
-    opt.textContent = String(preset.dModel);
-    dSel.appendChild(opt);
-  }
-  dSel.value = String(preset.dModel);
+  applyModelWidth(String(preset.dModel));
   byId<HTMLInputElement>("ctx").value = String(preset.ctx);
   byId<HTMLInputElement>("batch").value = String(preset.batch);
   byId<HTMLInputElement>("maxSteps").value = String(preset.maxSteps);
@@ -2266,15 +2271,7 @@ els.uploadModel.addEventListener("change", async () => {
 });
 
 // --- share & restore from URL --------------------------------------------
-const SHARE_KEYS = [
-  "layers",
-  "dModel",
-  "ctx",
-  "maxSteps",
-  "batch",
-  "lr",
-  "backend",
-] as const;
+const SHARE_KEYS = Object.values(PLAYGROUND_SHARE_FIELDS);
 
 function buildShareUrl(): string {
   const params = new URLSearchParams();
@@ -2310,6 +2307,10 @@ function applyConfigFromUrl(): boolean {
   for (const k of SHARE_KEYS) {
     const v = params.get(k);
     if (v == null) continue;
+    if (k === "dModel") {
+      applied = applyModelWidth(v) || applied;
+      continue;
+    }
     const el = byId<HTMLInputElement | HTMLSelectElement>(k);
     if (el) {
       el.value = v;

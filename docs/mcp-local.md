@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 25 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 26 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
@@ -30,7 +30,8 @@ The server uses MCP's stdio JSON-RPC transport and advertises 25 tools by defaul
 - `browse_benchmarks`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
-- `browse_playground_training_presets`, `estimate_playground_training`, and `prepare_kitchen_data`
+- `browse_playground_training_presets`, `estimate_playground_training`, and `prepare_playground_config_link`
+- `prepare_kitchen_data`
 - `browse_public_artifacts`
 - `browse_inspirations`
 - `get_mac_release`
@@ -93,6 +94,13 @@ configuration. It returns the Playground's estimated parameter count and
 attention heads. For `wasm`, it estimates training duration using the same
 10 ms reference probe as the preset catalog. WebGPU duration is unset.
 The response pins the public sizing source and is a calculation only.
+
+`prepare_playground_config_link` accepts the same shape as the estimator plus
+a numeric `learning_rate`. Supply a curated `dataset_id` or a public
+`hf_dataset` with optional `hf_config`, `hf_split`, and `hf_column`. The link
+restores those selections in the browser. Opening a link with a dataset uses
+the Playground's ordinary dataset loader. The tool itself only constructs the
+link and accepts no corpus text.
 
 `prepare_kitchen_data` reads the published Kitchen lesson ingredients and two
 tasting choices from the same tracked source as the browser. Pass

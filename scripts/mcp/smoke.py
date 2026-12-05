@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
@@ -111,7 +112,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 25
+DEFAULT_TOOL_COUNT = 26
 
 
 def _check_modern() -> None:
@@ -139,6 +140,7 @@ def _check_modern() -> None:
         "browse_gallery_catalog",
         "browse_playground_training_presets",
         "estimate_playground_training",
+        "prepare_playground_config_link",
         "prepare_kitchen_data",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
@@ -563,6 +565,7 @@ def _check_evidence_snapshot() -> None:
         _check_gallery_catalog(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
         _check_playground_custom_estimate(server, revision, meta)
+        _check_playground_share_link(server, revision, meta)
         _check_learning_sessions(server, revision, meta)
         _check_kitchen_data(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
@@ -675,6 +678,74 @@ def _check_playground_custom_estimate(
     assert gpu["wasm_reference_seconds"] is None
     assert behemoth["attention_heads"] == 20
     assert behemoth["estimated_parameters"] == 472_842_240
+    assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_playground_share_link(server: Path, revision: str, meta: object) -> None:
+    tool = "prepare_playground_config_link"
+    args = {
+        "layers": 24,
+        "model_width": 1280,
+        "context_length": 512,
+        "batch_size": 1,
+        "max_steps": 50,
+        "learning_rate": 0.0003,
+        "backend": "wasm",
+    }
+    requests = [
+        args,
+        {**args, "dataset_id": "tinystories"},
+        {**args, "hf_dataset": "Trelis/tiny-shakespeare", "hf_column": "Text"},
+        {**args, "dataset_id": "unlisted"},
+        {**args, "dataset_id": "tinystories", "hf_dataset": "owner/dataset"},
+        {**args, "hf_config": "missing-dataset"},
+        {**args, "hf_dataset": "https://example.com/foreign"},
+        {**args, "model_width": 64},
+        {**args, "learning_rate": True},
+        {**args, "learning_rate": 0.05},
+        {**args, "corpus": "private fixture"},
+    ]
+    replies = [
+        reply["result"]
+        for reply in _call_snapshot_tools(
+            server, meta, [(tool, request) for request in requests]
+        )
+    ]
+    expected = {
+        "layers": ["24"],
+        "dModel": ["1280"],
+        "ctx": ["512"],
+        "maxSteps": ["50"],
+        "batch": ["1"],
+        "lr": ["0.0003"],
+        "backend": ["wasm"],
+    }
+    expected_queries = [
+        expected,
+        {**expected, "hf": ["tinystories"]},
+        {
+            **expected,
+            "hf": ["custom"],
+            "hfDataset": ["Trelis/tiny-shakespeare"],
+            "hfConfig": ["default"],
+            "hfSplit": ["train"],
+            "hfColumn": ["Text"],
+        },
+    ]
+    assert len(replies) == len(requests)
+    for reply, query in zip(replies[:3], expected_queries):
+        body = reply["structuredContent"]
+        url = urlsplit(body["url"])
+        assert (url.scheme, url.netloc, url.path) == (
+            "https",
+            "posttrainllm.com",
+            "/playground",
+        )
+        assert parse_qs(url.query) == query and not url.fragment
+        assert body["revision"] == revision
+        assert body["source"].endswith(
+            f"/blob/{revision}/browser/src/playground-share.ts"
+        )
     assert all(reply["isError"] for reply in replies[3:])
 
 
