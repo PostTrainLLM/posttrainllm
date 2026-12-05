@@ -20,7 +20,7 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 23 tools by default:
+The server uses MCP's stdio JSON-RPC transport and advertises 27 tools by default:
 
 - `list_recipes` and `get_recipe`
 - `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
@@ -30,13 +30,16 @@ The server uses MCP's stdio JSON-RPC transport and advertises 23 tools by defaul
 - `browse_benchmarks`
 - `browse_saved_evaluations`
 - `browse_gallery_catalog` and `browse_gallery_leaderboard`
-- `browse_playground_training_presets` and `prepare_kitchen_data`
+- `inspect_playground_checkpoint`
+- `browse_playground_training_presets`, `estimate_playground_training`, and `prepare_playground_config_link`
+- `prepare_kitchen_data`
 - `browse_public_artifacts`
 - `browse_inspirations`
 - `get_mac_release`
 - `browse_report_cards`
 - `summarize_training_log` and `compare_training_logs`
 - `summarize_inference_trace`
+- `summarize_sae_timeline`
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -76,6 +79,20 @@ metrics, and baseline markers. Sources pin the public Git revision.
 published benchmark fields where available. The response links to the public
 manifest and pins the source revision.
 
+Use `inspect_playground_checkpoint` to read the saved model configuration,
+final loss, best observed validation point, and loss chart from a tracked
+gallery `model_id`. For a checkpoint you saved, instead supply the 12-byte
+TGPT prefix followed by its complete JSON header as standard
+`header_base64`. The prefix stores the header byte length as a little-endian
+uint32 at offset eight. Do not pass the remaining state bytes. The header
+limit is 1 MB. Checkpoints without a tracked blob report `not_tracked`
+rather than falling back to an unpinned copy.
+
+This is a metadata view. It never opens a caller-selected path or expands
+weights. A supplied header cannot prove the rest of the file exists. Corpus
+and sample text are omitted, and unknown loss or validation values remain
+null. Nothing is trained or generated.
+
 `browse_playground_training_presets` lists the built-in options in the browser
 Playground's size picker, or looks up one by `preset_id`. It returns the
 preset configuration, parameter estimate, backend, Memory64 requirement, and
@@ -85,6 +102,20 @@ reference estimate does not measure the caller's machine or start a run.
 After changing the Playground presets, run
 `node scripts/mcp/generate-playground-training-presets.mjs` to refresh the
 snapshot from the sizing module.
+
+Use `estimate_playground_training` with `layers`, `model_width`,
+`context_length`, `batch_size`, `max_steps`, and `backend` to size a custom
+configuration. It returns the Playground's estimated parameter count and
+attention heads. For `wasm`, it estimates training duration using the same
+10 ms reference probe as the preset catalog. WebGPU duration is unset.
+The response pins the public sizing source and is a calculation only.
+
+`prepare_playground_config_link` accepts the same shape as the estimator plus
+a numeric `learning_rate`. Supply a curated `dataset_id` or a public
+`hf_dataset` with optional `hf_config`, `hf_split`, and `hf_column`. The link
+restores those selections in the browser. Opening a link with a dataset uses
+the Playground's ordinary dataset loader. The tool itself only constructs the
+link and accepts no corpus text.
 
 `prepare_kitchen_data` reads the published Kitchen lesson ingredients and two
 tasting choices from the same tracked source as the browser. Pass
@@ -129,6 +160,14 @@ up to twelve slowest token timings. The tool accepts up to 512,000 UTF-8
 bytes and 4,096 combined stage and token rows. Unknown stage names appear
 as `other`. Request IDs, model names, route text, and unrecognized fields
 are omitted. The server reads only the supplied JSON and runs no model.
+
+`summarize_sae_timeline` reads JSONL supplied by the caller from the
+experimental `sae --timeline-out` command. It returns the browser viewer's
+checkpoint numbers, reconstruction MSE, active features per sample, and
+active-feature fractions across all layer groups. Pick an exact `layer_group`
+to filter, and follow `next_offset` for longer timelines. The result includes a
+latest-checkpoint summary for the returned scope and omits checkpoint paths and
+SAE sidecar paths.
 
 To use the Runs hub lifecycle view, add `--local-factory-status` to the local
 client's arguments after the server path. This enables `list_factory_runs`

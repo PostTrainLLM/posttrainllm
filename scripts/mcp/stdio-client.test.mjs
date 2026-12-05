@@ -17,6 +17,108 @@ import { fileURLToPath } from "node:url";
 const SERVER = fileURLToPath(new URL("./server.py", import.meta.url));
 const SMOKE = fileURLToPath(new URL("./smoke.py", import.meta.url));
 const REPO = path.resolve(path.dirname(SERVER), "../..");
+const SAE_TOOL = "summarize_sae_timeline";
+
+test("SAE tool reads ordered checkpoint metrics and omits artifact locations", () => {
+  const metric = (step, mse, group) => ({
+    step,
+    mse,
+    ...group,
+    d_model: 128,
+    d_features: 256,
+    l0_per_sample: 32,
+    l0_frac: 0.125,
+    sae_path: "/private/SAE-MARKER.safetensors",
+    ckpt_path: "/private/CHECKPOINT-MARKER.bin",
+    note: "PRIVATE-METRIC-MARKER",
+  });
+  const jsonl = [
+    JSON.stringify(metric(12, 0.25, { layers: [2, 10] })),
+    JSON.stringify(metric(7, 0.5, { layer: 10 })),
+    JSON.stringify(metric(5, 0, { layers: [2, 10] })),
+    "invalid json",
+    JSON.stringify(metric(12, 0.125, { layers: [2, 10] })),
+  ].join("\n");
+  const args = [
+    { jsonl },
+    { jsonl, layer_group: "2,10", limit: 2 },
+    { jsonl, layer_group: "2,10", offset: 2 },
+    { jsonl, layer_group: "10" },
+    { jsonl, layer_group: "99" },
+    { jsonl, path: "/tmp/private.jsonl" },
+    { jsonl: "é".repeat(128001) },
+  ];
+  const messages = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "sae-fixture", version: "1" },
+      },
+    },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ...args.map((arguments_, index) => ({
+      jsonrpc: "2.0",
+      id: index + 3,
+      method: "tools/call",
+      params: { name: SAE_TOOL, arguments: arguments_ },
+    })),
+  ];
+  const child = spawnSync("python3", [SERVER], {
+    cwd: REPO,
+    encoding: "utf8",
+    input: messages.map((message) => JSON.stringify(message)).join("\n") + "\n",
+    timeout: 5000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stderr, "");
+  assert.doesNotMatch(
+    child.stdout,
+    /SAE-MARKER|CHECKPOINT-MARKER|PRIVATE-METRIC-MARKER/,
+  );
+  const [, listing, all, first, second, legacy, ...invalid] = child.stdout
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  const listed = listing.result.tools.find((tool) => tool.name === SAE_TOOL);
+  assert.equal(listed.annotations.readOnlyHint, true);
+  assert.equal(listed.annotations.openWorldHint, false);
+  assert.equal(all.result.structuredContent.selected_group, null);
+  assert.deepEqual(
+    all.result.structuredContent.rows.map(({ step, mse }) => [step, mse]),
+    [
+      [5, 0],
+      [7, 0.5],
+      [12, 0.25],
+      [12, 0.125],
+    ],
+  );
+  const timeline = first.result.structuredContent;
+  assert.equal(timeline.row_count, 4);
+  assert.equal(timeline.skipped_rows, 1);
+  assert.deepEqual(timeline.groups, [
+    { id: "2,10", row_count: 3, first_step: 5, last_step: 12 },
+    { id: "10", row_count: 1, first_step: 7, last_step: 7 },
+  ]);
+  assert.equal(timeline.selected_group, "2,10");
+  assert.deepEqual(
+    timeline.rows.map(({ step, mse }) => [step, mse]),
+    [
+      [5, 0],
+      [12, 0.25],
+    ],
+  );
+  assert.equal(timeline.latest.mse, 0.125);
+  assert.equal(timeline.next_offset, 2);
+  assert.deepEqual(second.result.structuredContent.rows, [timeline.latest]);
+  assert.equal(second.result.structuredContent.next_offset, null);
+  assert.deepEqual(legacy.result.structuredContent.latest.layers, [10]);
+  assert.equal(legacy.result.structuredContent.latest.l0_per_sample, 32);
+  for (const response of invalid) assert.equal(response.result.isError, true);
+});
 
 test("client-style stdio config launches the local server and reads synthetic run status", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "posttrainllm-mcp-client-"));
@@ -24,6 +126,10 @@ test("client-style stdio config launches the local server and reads synthetic ru
     const fixtureServer = path.join(root, "scripts", "mcp", "server.py");
     mkdirSync(path.dirname(fixtureServer), { recursive: true });
     writeFileSync(fixtureServer, readFileSync(SERVER));
+    writeFileSync(
+      path.join(path.dirname(fixtureServer), "checkpoint_header.py"),
+      readFileSync(new URL("./checkpoint_header.py", import.meta.url)),
+    );
     const runs = path.join(root, "runs", "synthetic-client-run");
     mkdirSync(runs, { recursive: true });
     writeFileSync(

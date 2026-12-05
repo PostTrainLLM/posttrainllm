@@ -137,5 +137,50 @@
       "wasm_reference_seconds": 7120.447849411765,
       "note": "the ceiling-break demo — needs Memory64 (Chromium 133+). Shows the loss curve start to fall on a half-billion-param model in your browser tab. Not meant to finish training; meant to prove the allocator works at this scale. A 473M-param model needs ~10 GB of text to learn anything beyond memorization — point the Python CLI at a real corpus for that."
     }
-  ]
+  ],
+  "custom_estimate": {
+    "byte_vocabulary": 256,
+    "parameters_per_layer_width_squared": 12,
+    "wasm_calibration": 17000000000,
+    "attention_heads_by_width": {
+      "48": 3,
+      "96": 3,
+      "128": 4,
+      "144": 3,
+      "192": 6,
+      "256": 8,
+      "384": 12,
+      "1280": 20
+    }
+  },
+  "share": {
+    "query_fields": {
+      "layers": "layers",
+      "model_width": "dModel",
+      "context_length": "ctx",
+      "max_steps": "maxSteps",
+      "batch_size": "batch",
+      "learning_rate": "lr",
+      "backend": "backend"
+    },
+    "curated_dataset_ids": [
+      "tinystories",
+      "tinystories-v2",
+      "tiny-shakespeare",
+      "simplewiki",
+      "wikipedia-en",
+      "wikitext-2",
+      "wikitext-103",
+      "quotes",
+      "imdb",
+      "ag-news",
+      "dolly-15k",
+      "pg19",
+      "openwebtext-10k",
+      "lyrics",
+      "github-python",
+      "recipes",
+      "poetry"
+    ]
+  }
 }

@@ -11,6 +11,8 @@
  * and we scale linearly by the inverse of the probe.
  */
 
+import { ESTIMATE_CONSTANTS } from "./sizing-estimate.ts";
+
 export interface Preset {
   id: string;
   label: string;
@@ -163,16 +165,21 @@ export function estimateParams(
   dModel: number,
   ctx: number,
 ): number {
-  return 256 * dModel + ctx * dModel + layers * 12 * dModel * dModel;
+  return (
+    ESTIMATE_CONSTANTS.byteVocabulary * dModel +
+    ctx * dModel +
+    layers * ESTIMATE_CONSTANTS.parametersPerLayerWidthSquared * dModel * dModel
+  );
 }
 
 /**
  * Estimate tokens/sec for the WASM SIMD backend on this machine.
  * See header — derived from two empirical data points; expect ±2× accuracy.
  */
-const CALIBRATION = 1.7e10; // K · ms · params for the reference machine
 function estimateTokensPerSec(params: number, cpuProbeMs: number): number {
-  return CALIBRATION / (cpuProbeMs * Math.max(params, 1));
+  return (
+    ESTIMATE_CONSTANTS.wasmCalibration / (cpuProbeMs * Math.max(params, 1))
+  );
 }
 
 /**

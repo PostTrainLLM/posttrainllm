@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
 """Bounded end-to-end stdio protocol smoke for the local PostTrainLLM MCP."""
 
+import base64
 import json
+import math
 import runpy
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts/mcp/server.py"
 FACTORY_OPT_IN = "--local-factory-status"
+
+
+def _copy_server(server: Path) -> None:
+    server.write_bytes(SERVER.read_bytes())
+    (server.parent / "checkpoint_header.py").write_bytes(
+        (SERVER.parent / "checkpoint_header.py").read_bytes()
+    )
 
 
 def _modern_requests() -> list[dict[str, object]]:
@@ -110,7 +121,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 23
+DEFAULT_TOOL_COUNT = 27
 
 
 def _check_modern() -> None:
@@ -136,7 +147,10 @@ def _check_modern() -> None:
         "browse_benchmarks",
         "browse_saved_evaluations",
         "browse_gallery_catalog",
+        "inspect_playground_checkpoint",
         "browse_playground_training_presets",
+        "estimate_playground_training",
+        "prepare_playground_config_link",
         "prepare_kitchen_data",
         "browse_gallery_leaderboard",
         "browse_public_artifacts",
@@ -146,6 +160,7 @@ def _check_modern() -> None:
         "summarize_training_log",
         "compare_training_logs",
         "summarize_inference_trace",
+        "summarize_sae_timeline",
     }
     recipes = responses[2]["result"]["structuredContent"]["recipes"]
     assert len(recipes) == 18 and any(r["id"] == "lora" for r in recipes)
@@ -404,6 +419,9 @@ def _check_legacy() -> None:
 
 
 def _seed_dossier_catalogs(root: Path) -> None:
+    gallery = root / "browser/public/gallery/shakespeare.bin"
+    gallery.parent.mkdir(parents=True, exist_ok=True)
+    gallery.write_bytes(_checkpoint_fixture() + b"PRIVATE-MODEL-WEIGHTS")
     for name in (
         "docs/studies/registry.json",
         "docs/learn/artifact-journey.json",
@@ -435,6 +453,9 @@ def _seed_dossier_catalogs(root: Path) -> None:
 
 
 def _replace_unpublished_evidence(root: Path) -> None:
+    (root / "browser/public/gallery/shakespeare.bin").write_bytes(
+        b"PRIVATE-UNPUBLISHED-CHECKPOINT"
+    )
     docs = root / "docs"
     (docs / "public.md").write_text("Unpublished local commit", encoding="utf-8")
     (docs / "studies/registry.json").write_text('{"studies":[]}', encoding="utf-8")
@@ -476,7 +497,7 @@ def _check_evidence_snapshot() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         docs = root / "docs"
         docs.mkdir()
         source = docs / "public.md"
@@ -558,7 +579,10 @@ def _check_evidence_snapshot() -> None:
         _check_benchmarks(server, revision, meta)
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
+        _check_playground_checkpoint(server, revision, meta)
         _check_playground_training_presets(server, revision, meta)
+        _check_playground_custom_estimate(server, revision, meta)
+        _check_playground_share_link(server, revision, meta)
         _check_learning_sessions(server, revision, meta)
         _check_kitchen_data(server, revision, meta)
         _check_gallery_leaderboard(server, revision, meta)
@@ -624,6 +648,121 @@ def _check_playground_training_presets(
     assert large["preset"]["max_steps"] == 50
     assert gpu["preset"]["recommended_backend"] == "webgpu"
     assert gpu["preset"]["wasm_reference_seconds"] is None
+    assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_playground_custom_estimate(
+    server: Path, revision: str, meta: object
+) -> None:
+    tool = "estimate_playground_training"
+    args = {
+        "layers": 5,
+        "model_width": 144,
+        "context_length": 80,
+        "batch_size": 8,
+        "max_steps": 400,
+        "backend": "wasm",
+    }
+    gpu_args = {**args, "backend": "webgpu"}
+    behemoth_args = {
+        **args,
+        "layers": 24,
+        "model_width": 1280,
+        "context_length": 512,
+        "batch_size": 1,
+        "max_steps": 50,
+    }
+    calls = [
+        (tool, args),
+        (tool, gpu_args),
+        (tool, behemoth_args),
+        (tool, {**args, "model_width": 64}),
+        (tool, {**args, "backend": "cpu"}),
+        (tool, {**args, "layers": True}),
+        (tool, {**args, "max_steps": 49}),
+        (tool, {**args, "start": True}),
+        (tool, {}),
+    ]
+    replies = [reply["result"] for reply in _call_snapshot_tools(server, meta, calls)]
+    wasm, gpu, behemoth = (reply["structuredContent"] for reply in replies[:3])
+    assert wasm["configuration"] == args
+    assert wasm["revision"] == gpu["revision"] == behemoth["revision"] == revision
+    assert wasm["source"].endswith(f"/blob/{revision}/browser/src/sizing.ts")
+    assert wasm["estimated_parameters"] == gpu["estimated_parameters"] == 1_292_544
+    assert wasm["attention_heads"] == gpu["attention_heads"] == 3
+    assert wasm["wasm_reference_cpu_probe_ms"] == 10
+    assert math.isclose(wasm["wasm_reference_seconds"], 194.64192)
+    assert gpu["wasm_reference_seconds"] is None
+    assert behemoth["attention_heads"] == 20
+    assert behemoth["estimated_parameters"] == 472_842_240
+    assert all(reply["isError"] for reply in replies[3:])
+
+
+def _check_playground_share_link(server: Path, revision: str, meta: object) -> None:
+    tool = "prepare_playground_config_link"
+    args = {
+        "layers": 24,
+        "model_width": 1280,
+        "context_length": 512,
+        "batch_size": 1,
+        "max_steps": 50,
+        "learning_rate": 0.0003,
+        "backend": "wasm",
+    }
+    requests = [
+        args,
+        {**args, "dataset_id": "tinystories"},
+        {**args, "hf_dataset": "Trelis/tiny-shakespeare", "hf_column": "Text"},
+        {**args, "dataset_id": "unlisted"},
+        {**args, "dataset_id": "tinystories", "hf_dataset": "owner/dataset"},
+        {**args, "hf_config": "missing-dataset"},
+        {**args, "hf_dataset": "https://example.com/foreign"},
+        {**args, "model_width": 64},
+        {**args, "learning_rate": True},
+        {**args, "learning_rate": 0.05},
+        {**args, "corpus": "private fixture"},
+    ]
+    replies = [
+        reply["result"]
+        for reply in _call_snapshot_tools(
+            server, meta, [(tool, request) for request in requests]
+        )
+    ]
+    expected = {
+        "layers": ["24"],
+        "dModel": ["1280"],
+        "ctx": ["512"],
+        "maxSteps": ["50"],
+        "batch": ["1"],
+        "lr": ["0.0003"],
+        "backend": ["wasm"],
+    }
+    expected_queries = [
+        expected,
+        {**expected, "hf": ["tinystories"]},
+        {
+            **expected,
+            "hf": ["custom"],
+            "hfDataset": ["Trelis/tiny-shakespeare"],
+            "hfConfig": ["default"],
+            "hfSplit": ["train"],
+            "hfColumn": ["Text"],
+        },
+    ]
+    assert len(replies) == len(requests)
+    for reply, query in zip(replies[:3], expected_queries):
+        body = reply["structuredContent"]
+        url = urlsplit(body["url"])
+        assert (url.scheme, url.netloc, url.path) == (
+            "https",
+            "posttrainllm.com",
+            "/playground",
+        )
+        assert parse_qs(url.query) == query and not url.fragment
+        assert body["revision"] == revision
+        assert body["source"].endswith(
+            f"/blob/{revision}/browser/src/playground-share.ts"
+        )
     assert all(reply["isError"] for reply in replies[3:])
 
 
@@ -775,6 +914,97 @@ def _check_gallery_catalog(server: Path, revision: str, meta: object) -> None:
     assert detail["structuredContent"]["model"] == expected
     assert detail["structuredContent"]["source"] == browse["source"]
     assert all(result["isError"] is True for result in invalid)
+
+
+def _checkpoint_fixture(**extras) -> bytes:
+    value = {
+        "version": 2,
+        "config": {
+            "backend": "wasm",
+            "ctx": 256,
+            "layers": 12,
+            "heads": 8,
+            "dModel": 256,
+            "dMlp": 1024,
+            "batchSize": 8,
+            "corpus": "PRIVATE-CONFIG-CORPUS",
+        },
+        "weightDtype": "fp16",
+        "includesOptimizerState": False,
+        "stateByteLength": len(b"PRIVATE-MODEL-WEIGHTS"),
+        "corpus": "PRIVATE-TRAINING-CORPUS",
+        "sample": "PRIVATE-CHECKPOINT-SAMPLE",
+        "lossHistory": [
+            {"step": 0, "train": 5.55, "val": 5.6},
+            {"step": 4990, "train": 1.3, "val": 1.36},
+            {"step": 5000, "train": 1.22, "val": None},
+        ],
+        "finalLoss": {"step": 5000, "train": 1.220048, "val": None},
+        **extras,
+    }
+    metadata = json.dumps(value).encode()
+    return struct.pack("<4sII", b"TGPT", value["version"], len(metadata)) + metadata
+
+
+def _check_playground_checkpoint(server: Path, revision: str, meta: object) -> None:
+    tool = "inspect_playground_checkpoint"
+
+    def inline(data: bytes) -> dict[str, str]:
+        return {"header_base64": base64.b64encode(data).decode()}
+
+    prefix = _checkpoint_fixture()
+    inputs = [
+        {"model_id": "shakespeare"},
+        inline(prefix),
+        inline(_checkpoint_fixture(version=1, lossHistory=[])),
+        {"model_id": "flagship-huge"},
+        {"model_id": "../private"},
+        {"path": "/private/checkpoint.tinygpt"},
+        {"model_id": "shakespeare", **inline(prefix)},
+        inline(prefix + b"PRIVATE-MODEL-WEIGHTS"),
+        inline(b"FAIL" + prefix[4:]),
+        inline(_checkpoint_fixture(lossHistory=[{"step": 0, "train": True}])),
+        inline(struct.pack("<4sII", b"TGPT", 2, 1_000_001)),
+        {"header_base64": "not base64"},
+    ]
+    replies = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server, meta, [(tool, item) for item in inputs]
+        )
+    ]
+    public, supplied, v1, unavailable = (
+        reply["structuredContent"] for reply in replies[:4]
+    )
+    assert public["revision"] == revision and public["availability"] == "available"
+    assert public["source"].endswith(
+        f"/blob/{revision}/browser/public/gallery/shakespeare.bin"
+    )
+    assert public["file_bytes"] == len(prefix) + len(b"PRIVATE-MODEL-WEIGHTS")
+    assert public["configuration"]["dModel"] == 256
+    assert public["configuration"]["layers"] == 12
+    assert public["format"]["weight_dtype"] == "fp16"
+    assert public["training"]["final_loss"] == {
+        "step": 5000,
+        "train": 1.220048,
+        "val": None,
+    }
+    assert public["training"]["best_validation"] == {"step": 4990, "loss": 1.36}
+    assert public["training"]["history"][-1] == {
+        "step": 5000,
+        "train": 1.22,
+        "val": None,
+    }
+    assert (
+        public["weights_validated"] is False and supplied["weights_validated"] is False
+    )
+    assert supplied["training"] == public["training"] and "file_bytes" not in supplied
+    assert v1["format"]["version"] == 1 and v1["training"]["history"] == []
+    assert (
+        unavailable["availability"] == "not_tracked" and "training" not in unavailable
+    )
+    assert all(reply.get("isError") is True for reply in replies[4:])
+    assert "PRIVATE-" not in json.dumps(replies)
 
 
 def _check_mac_release(server: Path, revision: str, meta: object) -> None:
@@ -1307,7 +1537,7 @@ def _check_run_limit(meta: dict[str, Any]) -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         runs = root / "runs"
         runs.mkdir()
         for index in range(501):
@@ -1323,7 +1553,7 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         response = _run_server(_factory_run_requests(meta)[:1], server, FACTORY_OPT_IN)[
             0
         ]
@@ -1336,7 +1566,7 @@ def _check_missing_run_directory(meta: dict[str, Any]) -> None:
 def _write_fixture_server(root: Path) -> Path:
     server = root / "scripts/mcp/server.py"
     server.parent.mkdir(parents=True)
-    server.write_bytes(SERVER.read_bytes())
+    _copy_server(server)
     return server
 
 
@@ -1397,7 +1627,7 @@ def _check_factory_runs() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
         _seed_factory_run_fixtures(root)
         requests = _factory_run_requests(meta)
         list_request = {**_modern_requests()[1], "id": 100}
@@ -1478,7 +1708,7 @@ def _check_factory_scorecards() -> None:
         root = Path(directory)
         server = root / "scripts/mcp/server.py"
         server.parent.mkdir(parents=True)
-        server.write_bytes(SERVER.read_bytes())
+        _copy_server(server)
 
         comparable = _seed_factory_scorecard_receipts(
             root, "fixture-comparable", "suite-a", 0.75

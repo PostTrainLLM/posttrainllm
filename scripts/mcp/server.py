@@ -18,7 +18,9 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
+
+import checkpoint_header
 
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE_REGISTRY = ROOT / "docs/recipes/registry.json"
@@ -59,6 +61,19 @@ KITCHEN_LESSON = "configs/llm-kitchen-lesson.json"
 KITCHEN_URL = "https://posttrainllm.com/articles/how-to-cook-an-llm"
 PLAYGROUND_TRAINING_PRESETS = "scripts/mcp/playground-training-presets.json"
 PLAYGROUND_TRAINING_SOURCE = "browser/src/sizing.ts"
+PLAYGROUND_SHARE_SOURCE = "browser/src/playground-share.ts"
+PLAYGROUND_TRAINING_CONFIG = {
+    "layers": {"type": "integer", "minimum": 1, "maximum": 24},
+    "model_width": {"type": "integer", "minimum": 48, "maximum": 1280},
+    "context_length": {"type": "integer", "minimum": 16, "maximum": 512},
+    "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
+    "max_steps": {"type": "integer", "minimum": 50, "maximum": 20000},
+    "backend": {"type": "string", "enum": ["wasm", "webgpu"]},
+}
+PLAYGROUND_CUSTOM_DATASET_FIELDS = ("hf_dataset", "hf_config", "hf_split", "hf_column")
+HF_DATASET_ID = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?"
+)
 GALLERY_LEADERBOARD = "browser/public/data/leaderboard.json"
 GALLERY_LEADERBOARD_URL = "https://posttrainllm.com/leaderboard"
 REPORT_CARD_DIRECTORY = "browser/public/report-cards"
@@ -107,6 +122,60 @@ TRACE_TOKEN_TIMINGS = {
     "constraintMs": "constraint",
     "decodeMs": "decode",
 }
+MAX_SAE_TIMELINE_BYTES = 256_000
+MAX_SAE_TIMELINE_LINES = 4096
+MAX_LAYER_GROUPS = 128
+MAX_LAYERS_PER_GROUP = 64
+MAX_SAE_SAFE_COUNT = 2**53 - 1
+SAE_TIMELINE_URL = "https://posttrainllm.com/sae-timeline"
+SAE_REQUIRED_FIELDS = frozenset(
+    {
+        "step",
+        "d_model",
+        "d_features",
+        "mse",
+        "l0_per_sample",
+        "l0_frac",
+        "sae_path",
+        "ckpt_path",
+    }
+)
+
+SAE_TIMELINE_TOOL = {
+    "name": "summarize_sae_timeline",
+    "description": (
+        "Read caller-supplied PostTrainLLM SAE timeline JSONL and return the browser "
+        "viewer's checkpoint reconstruction error and sparse-feature activity, grouped "
+        "by layer. Omit layer_group for all groups. Use next_offset for more rows. "
+        "Returns numeric results without sidecar or checkpoint paths."
+    ),
+    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "jsonl": {
+                "type": "string",
+                "maxLength": MAX_SAE_TIMELINE_BYTES,
+                "description": "Caller-supplied UTF-8 JSONL from posttrainllm experimental sae --timeline-out.",
+            },
+            "layer_group": {
+                "type": "string",
+                "maxLength": MAX_LAYERS_PER_GROUP * 17,
+                "description": "Exact comma-separated group ID returned by this tool, in artifact order.",
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": MAX_SAE_TIMELINE_LINES,
+                "default": 0,
+            },
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+        },
+        "required": ["jsonl"],
+        "additionalProperties": False,
+    },
+}
+
 MAX_FACTORY_RUNS = 25
 MAX_FACTORY_DIRECTORY_ENTRIES = 500
 MAX_FACTORY_JSON_BYTES = 16_384
@@ -139,12 +208,12 @@ FACTORY_RUN_INPUT_SCHEMA = {
     "required": ["run_id"],
     "additionalProperties": False,
 }
-SERVER_INFO = {"name": "posttrainllm-local", "version": "1.11.0"}
+SERVER_INFO = {"name": "posttrainllm-local", "version": "1.16.0"}
 INSTRUCTIONS = (
     "Read tracked recipes, learning paths, experiment summaries, public studies, "
     "learning and release artifacts, saved evaluation scores, benchmark replays, gallery rankings, "
     "Playground training presets, Kitchen lesson data, and published fine-tune report cards. "
-    "Summarize training logs and inference traces from caller-supplied payloads. "
+    "Summarize training logs, SAE timelines, and inference traces from caller-supplied payloads. "
     "Dossiers and evidence use the cached public origin/main revision."
 )
 
@@ -394,6 +463,66 @@ TOOLS = [
         },
     },
     {
+        "name": "estimate_playground_training",
+        "description": (
+            "Size a custom browser Playground configuration. Returns estimated parameters, "
+            "attention heads, and a reference duration for single-threaded WASM at a 10 ms "
+            "CPU probe. WebGPU duration is unset. This does not start training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": PLAYGROUND_TRAINING_CONFIG,
+            "required": list(PLAYGROUND_TRAINING_CONFIG),
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "prepare_playground_config_link",
+        "description": (
+            "Prepare a PostTrainLLM Playground link with the selected hyperparameters and an "
+            "optional public Hugging Face dataset reference. Accepts either a curated dataset_id "
+            "or hf_dataset with optional config, split and column. The tool does not fetch the "
+            "dataset, include corpus text, or start training."
+        ),
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **PLAYGROUND_TRAINING_CONFIG,
+                "learning_rate": {"type": "number", "minimum": 0.0001, "maximum": 0.02},
+                "dataset_id": {"type": "string", "maxLength": 80},
+                **{
+                    name: {"type": "string", "maxLength": 128}
+                    for name in PLAYGROUND_CUSTOM_DATASET_FIELDS
+                },
+            },
+            "required": [*PLAYGROUND_TRAINING_CONFIG, "learning_rate"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "inspect_playground_checkpoint",
+        "description": (
+            "Read the Playground configuration and loss history from a tracked gallery "
+            "model or the base64 prefix plus JSON header of your saved TGPT file. "
+            "Provide exactly one source. This never reads caller paths, returns corpus "
+            "or sample text, validates weights, or runs the model."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model_id": {"type": "string", "maxLength": 100},
+                "header_base64": {
+                    "type": "string",
+                    "maxLength": checkpoint_header.MAX_PREFIX_BASE64,
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
         "name": "browse_gallery_leaderboard",
         "description": (
             "List the benchmarks in the published browser-trained model leaderboard export. "
@@ -546,6 +675,7 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    SAE_TIMELINE_TOOL,
     {
         "name": "list_factory_runs",
         "description": (
@@ -785,7 +915,7 @@ def _public_revision() -> str:
     return _git("rev-parse", "--verify", PUBLIC_REF + "^{commit}").decode().strip()
 
 
-def _tracked_blob(revision: str, name: str, max_bytes: int) -> bytes:
+def _tracked_blob(revision: str, name: str) -> str:
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or str(path) != name:
         raise ValueError("Evidence path is not repository relative")
@@ -799,14 +929,18 @@ def _tracked_blob(revision: str, name: str, max_bytes: int) -> bytes:
     mode, kind, object_id = fields
     if mode not in {b"100644", b"100755"} or kind != b"blob":
         raise ValueError("Published source is not a regular file")
-    blob = object_id.decode("ascii")
+    return object_id.decode("ascii")
+
+
+def _read_tracked_blob(revision: str, name: str, max_bytes: int) -> bytes:
+    blob = _tracked_blob(revision, name)
     if int(_git("cat-file", "-s", blob)) > max_bytes:
         raise ValueError("Published source exceeds the evidence size limit")
     return _git("cat-file", "blob", blob)
 
 
 def _tracked_text(revision: str, name: str) -> str:
-    return _tracked_blob(revision, name, MAX_EVIDENCE_BYTES).decode("utf-8")
+    return _read_tracked_blob(revision, name, MAX_EVIDENCE_BYTES).decode("utf-8")
 
 
 def _source_link(revision: str, entry: str) -> str:
@@ -989,15 +1123,19 @@ def _browse_learning_sessions(args: dict[str, Any]) -> dict[str, Any]:
     return {"revision": revision, "routes": summaries}
 
 
-def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
-    revision = _public_revision()
-    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
-    provenance = {
+def _playground_training_provenance(revision: str, cpu_probe_ms: int) -> dict[str, Any]:
+    return {
         "revision": revision,
         "source": _source_link(revision, PLAYGROUND_TRAINING_SOURCE),
         "playground_url": GALLERY_PLAYGROUND_URL,
-        "wasm_reference_cpu_probe_ms": registry["cpu_probe_ms"],
+        "wasm_reference_cpu_probe_ms": cpu_probe_ms,
     }
+
+
+def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    provenance = _playground_training_provenance(revision, registry["cpu_probe_ms"])
     preset_id = args.get("preset_id")
     if preset_id is None:
         return {"presets": registry["presets"], **provenance}
@@ -1005,6 +1143,78 @@ def _browse_playground_training_presets(args: dict[str, Any]) -> dict[str, Any]:
         if preset["id"] == preset_id:
             return {"preset": preset, **provenance}
     return _tool_error("Playground training preset not found.")
+
+
+def _estimate_playground_training(args: dict[str, Any]) -> dict[str, Any]:
+    if args["backend"] not in ("wasm", "webgpu"):
+        return _tool_error("Choose the Playground wasm or webgpu backend.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    calibration = registry.get("custom_estimate")
+    if calibration is None:
+        return _tool_error("The cached public revision has no custom sizing data.")
+    width = args["model_width"]
+    heads = calibration["attention_heads_by_width"].get(str(width))
+    if heads is None:
+        return _tool_error("Choose a model width available in the browser Playground.")
+    context = args["context_length"]
+    params = (calibration["byte_vocabulary"] + context) * width + (
+        args["layers"] * calibration["parameters_per_layer_width_squared"] * width**2
+    )
+    cpu_probe_ms = registry["cpu_probe_ms"]
+    seconds = None
+    if args["backend"] == "wasm":
+        throughput = calibration["wasm_calibration"] / (cpu_probe_ms * params)
+        seconds = args["max_steps"] * args["batch_size"] * context / max(throughput, 1)
+    return {
+        "configuration": args,
+        "attention_heads": heads,
+        "estimated_parameters": params,
+        "wasm_reference_seconds": seconds,
+        **_playground_training_provenance(revision, cpu_probe_ms),
+    }
+
+
+def _prepare_playground_config_link(args: dict[str, Any]) -> dict[str, Any]:
+    learning_rate = args["learning_rate"]
+    if type(learning_rate) not in (int, float) or not 0.0001 <= learning_rate <= 0.02:
+        return _tool_error("Choose a learning rate between 0.0001 and 0.02.")
+    if args["backend"] not in ("wasm", "webgpu"):
+        return _tool_error("Choose the Playground wasm or webgpu backend.")
+    revision = _public_revision()
+    registry = json.loads(_tracked_text(revision, PLAYGROUND_TRAINING_PRESETS))
+    share = registry.get("share")
+    if share is None:
+        return _tool_error("The cached public revision has no Playground share data.")
+    if (
+        str(args["model_width"])
+        not in registry["custom_estimate"]["attention_heads_by_width"]
+    ):
+        return _tool_error("Choose a model width available in the browser Playground.")
+    query = {url_key: args[name] for name, url_key in share["query_fields"].items()}
+    custom_inputs = args.keys() & PLAYGROUND_CUSTOM_DATASET_FIELDS
+    if "dataset_id" in args:
+        if custom_inputs or args["dataset_id"] not in share["curated_dataset_ids"]:
+            return _tool_error(
+                "Choose one curated dataset or provide a custom public dataset."
+            )
+        query["hf"] = args["dataset_id"]
+    elif custom_inputs:
+        dataset = args.get("hf_dataset", "").strip()
+        if not HF_DATASET_ID.fullmatch(dataset):
+            return _tool_error("A valid public Hugging Face dataset ID is required.")
+        query.update(
+            hf="custom",
+            hfDataset=dataset,
+            hfConfig=args.get("hf_config", "").strip() or "default",
+            hfSplit=args.get("hf_split", "").strip() or "train",
+            hfColumn=args.get("hf_column", "").strip() or "text",
+        )
+    return {
+        "url": f"{GALLERY_PLAYGROUND_URL}?{urlencode(query)}",
+        "revision": revision,
+        "source": _source_link(revision, PLAYGROUND_SHARE_SOURCE),
+    }
 
 
 def _prepare_kitchen_data(args: dict[str, Any]) -> dict[str, Any]:
@@ -1203,6 +1413,61 @@ def _browse_gallery_catalog(args: dict[str, Any]) -> dict[str, Any]:
     if model is None:
         return _tool_error("Gallery model not found.")
     return {**result, "model": model}
+
+
+def _gallery_checkpoint(model_id: str) -> dict[str, Any]:
+    if not PUBLIC_SLUG.fullmatch(model_id):
+        raise ValueError("Invalid gallery model ID.")
+    revision = _public_revision()
+    manifest = json.loads(_tracked_text(revision, GALLERY_MANIFEST))
+    model = _find(manifest["models"], model_id)
+    if model is None:
+        raise ValueError("Gallery model not found.")
+    result = {
+        "source_kind": "tracked_gallery",
+        "model_id": model_id,
+        "revision": revision,
+    }
+    filename = model.get("file")
+    if not isinstance(filename, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{0,98}\.(?:bin|tinygpt)", filename
+    ):
+        return {**result, "availability": "not_tracked"}
+    path = f"browser/public/gallery/{filename}"
+    try:
+        blob = _tracked_blob(revision, path)
+    except ValueError:
+        return {**result, "availability": "not_tracked"}
+    size = int(_git("cat-file", "-s", blob))
+    prefix = checkpoint_header.tracked_prefix(ROOT, blob, size)
+    return {
+        **result,
+        "availability": "available",
+        "file_bytes": size,
+        "artifact": f"https://posttrainllm.com/gallery/{filename}",
+        "source": _source_link(revision, path),
+        **checkpoint_header.inspect_prefix(prefix, file_bytes=size),
+    }
+
+
+def _inspect_playground_checkpoint(args: dict[str, Any]) -> dict[str, Any]:
+    if len(args) != 1:
+        return _tool_error("Provide exactly one gallery model ID or checkpoint header.")
+    if "model_id" in args:
+        try:
+            return _gallery_checkpoint(args["model_id"])
+        except ValueError as error:
+            return _tool_error(str(error))
+        except (OSError, subprocess.SubprocessError, RecursionError):
+            return _tool_error("Could not read the tracked checkpoint header.")
+    try:
+        prefix = checkpoint_header.decode_prefix_base64(args["header_base64"])
+        return {
+            "source_kind": "supplied_header",
+            **checkpoint_header.inspect_prefix(prefix),
+        }
+    except ValueError as error:
+        return _tool_error(str(error))
 
 
 def _browse_gallery_leaderboard(args: dict[str, Any]) -> dict[str, Any]:
@@ -2073,6 +2338,112 @@ def _summarize_inference_trace(args: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary}
 
 
+def _sae_number(value: Any) -> float:
+    if type(value) not in (int, float, str):
+        raise ValueError
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ValueError from error
+    if not math.isfinite(result):
+        raise ValueError
+    return result
+
+
+def _sae_count(value: Any) -> int:
+    result = _sae_number(value)
+    if not result.is_integer() or not 0 <= result <= MAX_SAE_SAFE_COUNT:
+        raise ValueError
+    return int(result)
+
+
+def _sae_metric_row(line: str) -> dict[str, Any]:
+    value = json.loads(line)
+    if not isinstance(value, dict) or not SAE_REQUIRED_FIELDS <= value.keys():
+        raise ValueError
+    raw_layers = value.get("layers") or [value.get("layer", 0)]
+    if not isinstance(raw_layers, list) or len(raw_layers) > MAX_LAYERS_PER_GROUP:
+        raise ValueError
+    return {
+        "step": _sae_count(value["step"]),
+        "layers": [_sae_count(layer) for layer in raw_layers],
+        "d_model": _sae_count(value["d_model"]),
+        "d_features": _sae_count(value["d_features"]),
+        "mse": _sae_number(value["mse"]),
+        "l0_per_sample": _sae_number(value["l0_per_sample"]),
+        "l0_frac": _sae_number(value["l0_frac"]),
+    }
+
+
+def _sae_timeline_summary(
+    jsonl: str, group_id: str | None, offset: int, limit: int
+) -> dict[str, Any]:
+    lines = jsonl.split("\n")
+    if len(lines) > MAX_SAE_TIMELINE_LINES:
+        raise ValueError("The SAE timeline has too many lines.")
+    timeline: list[dict[str, Any]] = []
+    skipped = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = _sae_metric_row(line)
+        except (ValueError, RecursionError):
+            skipped += 1
+            continue
+        timeline.append(row)
+    timeline.sort(key=lambda row: row["step"])
+
+    groups: dict[tuple[int, ...], list[dict[str, Any]]] = {}
+    for row in timeline:
+        layers = tuple(row["layers"])
+        groups.setdefault(layers, []).append(row)
+        if len(groups) > MAX_LAYER_GROUPS:
+            raise ValueError("The SAE timeline has too many layer groups.")
+
+    ordered = {",".join(map(str, layers)): groups[layers] for layers in sorted(groups)}
+    if group_id is not None and group_id not in ordered:
+        raise ValueError("That SAE layer group is absent from the supplied timeline.")
+    rows = timeline if group_id is None else ordered[group_id]
+    end = offset + limit
+    return {
+        "source": SAE_TIMELINE_URL,
+        "row_count": len(timeline),
+        "skipped_rows": skipped,
+        "groups": [
+            {
+                "id": group,
+                "row_count": len(items),
+                "first_step": items[0]["step"],
+                "last_step": items[-1]["step"],
+            }
+            for group, items in ordered.items()
+        ],
+        "selected_group": group_id,
+        "latest": rows[-1] if rows else None,
+        "rows": rows[offset:end],
+        "next_offset": end if end < len(rows) else None,
+    }
+
+
+def _summarize_sae_timeline(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        raw = args["jsonl"].encode("utf-8")
+    except UnicodeError:
+        return _tool_error("Provide a UTF-8 SAE timeline.")
+    if len(raw) > MAX_SAE_TIMELINE_BYTES or _has_excessive_json_depth(raw):
+        return _tool_error("The SAE timeline exceeds the input limit.")
+    try:
+        return _sae_timeline_summary(
+            args["jsonl"],
+            args.get("layer_group"),
+            args.get("offset", 0),
+            args.get("limit", 50),
+        )
+    except ValueError as error:
+        return _tool_error(str(error))
+
+
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 TOOL_HANDLERS = {
     "list_recipes": _list_recipes,
@@ -2088,7 +2459,10 @@ TOOL_HANDLERS = {
     "browse_benchmarks": _browse_benchmarks,
     "browse_saved_evaluations": _browse_saved_evaluations,
     "browse_gallery_catalog": _browse_gallery_catalog,
+    "inspect_playground_checkpoint": _inspect_playground_checkpoint,
     "browse_playground_training_presets": _browse_playground_training_presets,
+    "estimate_playground_training": _estimate_playground_training,
+    "prepare_playground_config_link": _prepare_playground_config_link,
     "prepare_kitchen_data": _prepare_kitchen_data,
     "browse_gallery_leaderboard": _browse_gallery_leaderboard,
     "browse_public_artifacts": _browse_public_artifacts,
@@ -2098,6 +2472,7 @@ TOOL_HANDLERS = {
     "summarize_training_log": _summarize_training_log,
     "compare_training_logs": _compare_training_logs,
     "summarize_inference_trace": _summarize_inference_trace,
+    "summarize_sae_timeline": _summarize_sae_timeline,
     "list_factory_runs": _list_factory_runs,
     "get_factory_run": _get_factory_run,
     "get_factory_run_scorecard": _get_factory_run_scorecard,
@@ -2161,7 +2536,7 @@ def _sample_gallery_model(cli: Path, args: dict[str, Any]) -> dict[str, Any]:
             "No bundled gallery model matches that ID."
         )
     model_path = f"browser/public/gallery/{filename}"
-    model_bytes = _tracked_blob(revision, model_path, model["fileBytes"])
+    model_bytes = _read_tracked_blob(revision, model_path, model["fileBytes"])
     if len(model_bytes) != model["fileBytes"]:
         raise native_gallery_sample.SampleError(
             "The bundled model does not match its gallery entry."
