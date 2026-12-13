@@ -46,6 +46,45 @@
       keepalive: true,
     }).catch(function () {});
   }
+  // The generic click logger includes text. Keep answers and evidence URLs
+  // out of logs and emit only the first interaction of each kind per page.
+  var exercise = document.getElementById("pace-v8");
+  if (
+    exercise &&
+    location.origin === "https://posttrainllm.com" &&
+    document.documentElement.dataset.telemetry === "enabled" &&
+    !navigator.webdriver &&
+    navigator.doNotTrack !== "1" &&
+    !navigator.globalPrivacyControl &&
+    !/bot|crawler|spider|headless|lighthouse/i.test(navigator.userAgent) &&
+    !new URLSearchParams(location.search).has("qa")
+  ) {
+    var recorded = new Set();
+    function trackExercise(e) {
+      if (
+        !e.isTrusted ||
+        e.defaultPrevented ||
+        document.visibilityState !== "visible"
+      )
+        return;
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var name;
+      if (target.closest("details:not([open]) > summary")) {
+        name = "pace_router_first_choice";
+      } else if (target.closest("[data-pace-evidence] a[href]")) {
+        name = "pace_router_evidence_opened";
+      } else return;
+      if (recorded.has(name) || !window.appHealth) return;
+      recorded.add(name);
+      try {
+        window.appHealth.track(name);
+      } catch (_) {
+        // Analytics must never change disclosure or navigation behavior.
+      }
+    }
+    exercise.addEventListener("click", trackExercise);
+  }
   window.appHealthLog = send;
   document.addEventListener(
     "submit",
