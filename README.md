@@ -16,6 +16,15 @@ multi-turn agentic tool-calling gate** that Gemma-4-12b-qat scores
 83% and the stock 4B 75% on. The full writeup, methodology, and head-to-head table is
 [`docs/learn/tool-calling-frontier-parity.md`](docs/learn/tool-calling-frontier-parity.md).
 
+**[Would you ship the 95.5% router?](https://posttrainllm.com/evaluate-local-llm#pace-v8)**
+Pace v8 scored 57.1% on fresh synthetic cases. Compare it with Qwen, then
+check the [sealed evaluation](evals/everyday-benchmark/pace-intent-sealed-v1.md)
+from the repository root without downloading a model.
+
+```sh
+python3 scripts/research/render_everyday_benchmark_report.py --check
+```
+
 **[Live browser playground →](https://posttrainllm.com)**
 · [All experiments](https://posttrainllm.com/experiments)
 · [Recipe lab](https://posttrainllm.com/recipes)
