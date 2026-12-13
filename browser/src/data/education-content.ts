@@ -31,7 +31,7 @@ const paceExercise = `
     <summary>Qwen3 4B, 4-bit · 211 ms</summary>
     <p>Both targets met. Qwen got 59 of 63 cases right (93.7%) on each pass. Check what happens when no label fits. Qwen recognized only 77.8% of requests outside the known intents.</p>
   </details>
-  <p>The targets above are for this exercise. Review the <a href="${evidenceRoot}/specialists/pace-intent-router-v8/eval_report.json">original scores</a>, <a href="${evidenceRoot}/evals/everyday-benchmark/pace-intent-sealed-v1.md">sealed comparison</a> and <a href="${evidenceRoot}/evals/everyday-benchmark/receipts/pace-intent-router-v8-sealed-v1.json">router receipt</a>.</p>
+  <p data-pace-evidence>The targets above are for this exercise. Review the <a href="${evidenceRoot}/specialists/pace-intent-router-v8/eval_report.json">original scores</a>, <a href="${evidenceRoot}/evals/everyday-benchmark/pace-intent-sealed-v1.md">sealed comparison</a> and <a href="${evidenceRoot}/evals/everyday-benchmark/receipts/pace-intent-router-v8-sealed-v1.json">router receipt</a>.</p>
   <h3>Check the report locally</h3>
   <p>From the <a href="https://github.com/PostTrainLLM/posttrainllm/tree/d620bbfdda8e5a3594260e1952b17d0fd9460836">repository root</a>, run this Python 3 command to validate the saved benchmark report against its receipts.</p>
   <pre><code>python3 scripts/research/render_everyday_benchmark_report.py --check</code></pre>
