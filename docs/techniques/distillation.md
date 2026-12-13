@@ -15,6 +15,11 @@ the [file-ops specialist report card](https://posttrainllm.com/report-cards/qwen
 That is a response-imitation example with a breadth regression, not a measured
 comparison of the logits loss below.
 
+For a separate test of generalization, [compare two intent routers on fresh
+phrasing](https://posttrainllm.com/evaluate-local-llm#pace-v8). The specialist
+was trained from scratch. Its two scores illustrate how the choice of test
+data can change a deployment decision.
+
 ## Choose the method from the teacher access you have
 
 | Method | What you need | What the student learns from |
