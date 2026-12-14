@@ -17,9 +17,24 @@ multi-turn agentic tool-calling gate** that Gemma-4-12b-qat scores
 [`docs/learn/tool-calling-frontier-parity.md`](docs/learn/tool-calling-frontier-parity.md).
 
 **[Would you ship the 95.5% router?](https://posttrainllm.com/evaluate-local-llm#pace-v8)**
-Pace v8 scored 57.1% on fresh synthetic cases. Compare it with Qwen, then
-check the [sealed evaluation](evals/everyday-benchmark/pace-intent-sealed-v1.md)
-from the repository root without downloading a model.
+Pace v8 scored 95.5% on its source-matched holdout and 57.1% on 63 fresh
+synthetic cases. Which router meets a 90% accuracy target if you have 100 ms?
+
+Open [router-budget.py](browser/public/examples/router-budget.py), choose
+**Download raw file**, then run these commands from the download folder.
+The script uses Python 3 and the published scores. It runs offline without
+a model, extra packages or a repository checkout.
+
+```sh
+python3 router-budget.py --accuracy 90 --ms 100
+python3 router-budget.py --accuracy 90 --ms 250
+```
+
+At 100 ms, Pace misses the accuracy target and Qwen takes too long.
+At 250 ms, Qwen passes both requirements. Try your own limits or
+[inspect the sealed results](evals/everyday-benchmark/pace-intent-sealed-v1.md).
+
+To verify the saved report against its receipts from a checkout, run
 
 ```sh
 python3 scripts/research/render_everyday_benchmark_report.py --check
