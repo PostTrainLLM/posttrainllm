@@ -8,6 +8,7 @@ const script = await readFile(
 );
 const choice = "details:not([open]) > summary";
 const evidence = "[data-pace-evidence] a[href]";
+const download = 'a[download][href="/examples/router-budget.py"]';
 
 function exercise(overrides: Record<string, unknown> = {}) {
   const track = vi.fn();
@@ -51,7 +52,7 @@ function exercise(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Pace exercise analytics", () => {
-  it("makes at most two name-only tracker calls and no separate log request", () => {
+  it("makes at most three name-only tracker calls and no separate log request", () => {
     const { click, track, fetch } = exercise();
     click("pre");
     click("details[open] > summary");
@@ -59,10 +60,12 @@ describe("Pace exercise analytics", () => {
     for (let i = 0; i < 20; i++) {
       click(choice);
       click(evidence);
+      click(download);
     }
     expect(track.mock.calls).toEqual([
       ["pace_router_first_choice"],
       ["pace_router_evidence_opened"],
+      ["pace_router_download_clicked"],
     ]);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -81,6 +84,7 @@ describe("Pace exercise analytics", () => {
     const { click, track } = exercise(settings);
     click(choice);
     click(evidence);
+    click(download);
     expect(track).not.toHaveBeenCalled();
   });
 
