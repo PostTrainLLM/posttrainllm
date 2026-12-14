@@ -31,6 +31,7 @@ describe("Pace result sharing", () => {
     expect(summaryLink()).toBe(
       "https://posttrainllm.com/evaluate-local-llm#pace-v8",
     );
+    expect(paceSummary.length).toBeLessThanOrEqual(280);
     expect(paceSummary).not.toContain("secret");
     expect(span.textContent).toContain("copied");
     expect(textarea.hidden).toBe(true);
