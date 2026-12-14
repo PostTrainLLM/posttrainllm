@@ -32,6 +32,11 @@ const paceExercise = `
     <p>Both targets met. Qwen got 59 of 63 cases right (93.7%) on each pass. Check what happens when no label fits. Qwen recognized only 77.8% of requests outside the known intents.</p>
   </details>
   <p data-pace-evidence>The targets above are for this exercise. Review the <a href="${evidenceRoot}/specialists/pace-intent-router-v8/eval_report.json">original scores</a>, <a href="${evidenceRoot}/evals/everyday-benchmark/pace-intent-sealed-v1.md">sealed comparison</a> and <a href="${evidenceRoot}/evals/everyday-benchmark/receipts/pace-intent-router-v8-sealed-v1.json">router receipt</a>.</p>
+  <div id="pace-share" hidden>
+    <button class="btn btn-ghost" type="button">Copy results and link</button>
+    <span role="status"></span>
+    <textarea readonly hidden rows="6" aria-label="Public benchmark results and link"></textarea>
+  </div>
   <h3>What if you only have 100 ms?</h3>
   <p><a href="/examples/router-budget.py" download>Download router-budget.py</a> to try your own limits. It uses the published scores and runs offline with Python 3. No model or repository required.</p>
   <pre><code>python3 router-budget.py --accuracy 90 --ms 100</code></pre>
