@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -443,6 +444,32 @@ def test_cli_writes_only_validated_no_model_artifacts():
         assert second.returncode == 1
         assert "refusing to overwrite" in second.stderr
         assert suite and task and instances and entry
+
+
+def test_router_budget_download_matches_published_cohort():
+    path = ROOT / "browser/public/examples/router-budget.py"
+    example = runpy.run_path(str(path))
+    cohort = load(ROOT / "evals/everyday-benchmark/cohort-v1.json")
+    rows = {row["entry_id"]: row for row in cohort["results"]}
+    entries = ["pace-intent-router-v8", "qwen3-4b-instruct-2507-4bit"]
+    assert len(example["ROUTERS"]) == len(entries)
+    for (_, correct, ms), entry in zip(example["ROUTERS"], entries):
+        assert correct / example["CASES"] == rows[entry]["accuracy"]
+        assert ms == rows[entry]["resources"]["latency_warm_end_to_end_ms"]["value"]
+
+    def check(*args):
+        return subprocess.run(
+            [sys.executable, str(path), *args], capture_output=True, text=True
+        )
+
+    tight = check("--accuracy", "90", "--ms", "100")
+    assert tight.returncode == 0
+    assert "Misses accuracy." in tight.stdout and "Misses latency." in tight.stdout
+    assert check().stdout.count("Passes both.") == 1
+    assert check("--accuracy", "55", "--ms", "211").stdout.count("Passes both.") == 2
+    assert "Passes both." not in check("--accuracy", "93.7").stdout
+    assert check("--accuracy", "101").returncode == 2
+    assert check("--ms", "nan").returncode == 2
 
 
 def main() -> int:

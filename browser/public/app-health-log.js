@@ -74,6 +74,10 @@
         name = "pace_router_first_choice";
       } else if (target.closest("[data-pace-evidence] a[href]")) {
         name = "pace_router_evidence_opened";
+      } else if (
+        target.closest('a[download][href="/examples/router-budget.py"]')
+      ) {
+        name = "pace_router_download_clicked";
       } else return;
       if (recorded.has(name) || !window.appHealth) return;
       recorded.add(name);
