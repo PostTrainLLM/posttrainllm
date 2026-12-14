@@ -46,6 +46,22 @@ import { content } from "../data/home-content";
           ))
         }
         <StudioFooter groups={content.footer ? content.footer.groups : []} />
+        <div class="home-project-badge" data-mode="dark">
+          <a
+            href="https://opensourceprojects.cc"
+            target="_blank"
+            rel="nofollow noopener"
+          >
+            <img
+              src="https://opensourceprojects.cc/badge/listed-dark.svg"
+              alt="Listed on OpenSourceProjects"
+              width="232"
+              height="54"
+              crossorigin="anonymous"
+              referrerpolicy="no-referrer"
+            />
+          </a>
+        </div>
       </Fragment>
     </WorkbenchPage>
   </div>
@@ -114,6 +130,17 @@ import { content } from "../data/home-content";
   }
   .home-workbench [data-home-source]:hover {
     color: var(--brand-ink);
+  }
+  .home-project-badge {
+    display: flex;
+    justify-content: center;
+    background: var(--surface);
+    padding: 0 1.25rem 2rem;
+  }
+  .home-project-badge a:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 4px;
+    border-radius: 10px;
   }
   .home-sources {
     max-width: 80rem;
