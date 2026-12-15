@@ -28,6 +28,7 @@ let cookedBatch = "";
 let corpus = "";
 let canContinue = false;
 let kitchenOutcomeRecorded = false;
+let keyboardCook = false;
 let output: HTMLElement | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -52,6 +53,17 @@ function timersOff() {
   clearTimeout(killTimer);
 }
 function updateButtons(busy: boolean) {
+  const canTry =
+    phase === "ready" &&
+    trainedStepCount() > 0 &&
+    cookedBatch === preparedBatch();
+  el("try-cooked").hidden = !canTry;
+  el("stove-title").textContent = canTry
+    ? "Your model is ready."
+    : "Turn on the heat.";
+  button("stop-cook").hidden = canTry;
+  button("cook-step").classList.toggle("primary", !canTry);
+  button("cook-step").classList.toggle("secondary", canTry);
   button("cook-step").disabled = busy || !preparedBatch();
   button("cook-step").textContent = checkpoint
     ? "Cook a fresh model →"
@@ -152,13 +164,23 @@ function finishedCooking(data: Extract<FromWorker, { type: "done" }>) {
   phase = "ready";
   canContinue = true;
   el("cook-status").textContent =
-    `${data.reason === "stopped" ? "Heat off" : "Cooked"} · ${step} optimizer steps. Taste your model at the table, or keep cooking.`;
+    step === 0
+      ? "No training steps yet. Keep cooking to train these weights."
+      : `${data.reason === "stopped" ? "Heat off" : "Cooked"} · ${step} optimizer steps. Try a sentence with these weights.`;
   el("chat-status").textContent =
     step === 0
       ? "No update ran yet: these weights are still random. Keep cooking at the stove to train them."
       : "Your cooked weights are ready. Start with words from your batch; this is a tiny text generator.";
   el("chat-log").replaceChildren();
   update();
+  // Disabling the cook button removes keyboard focus while the worker runs.
+  if (
+    keyboardCook &&
+    document.activeElement === document.body &&
+    location.hash === "#base-recipe" &&
+    !el("try-cooked").hidden
+  )
+    el("try-cooked").focus();
   if (data.reason === "finished" && step > 0)
     trackKitchenEvent("cook_completed");
 }
@@ -218,7 +240,7 @@ function createWorker() {
       );
   };
 }
-function train(continuing: boolean) {
+function train(continuing: boolean, keyboard: boolean) {
   if (phase === "training" || phase === "generating" || phase === "restoring")
     return;
   if (
@@ -241,6 +263,7 @@ function train(continuing: boolean) {
       canContinue = false;
       createWorker();
     }
+    keyboardCook = keyboard;
     phase = "training";
     update();
     el("cook-status").textContent =
@@ -273,8 +296,12 @@ function stopTraining() {
     3000,
   );
 }
-button("cook-step").addEventListener("click", () => train(false));
-button("reset-cook").addEventListener("click", () => train(true));
+button("cook-step").addEventListener("click", (event) =>
+  train(false, event.detail === 0),
+);
+button("reset-cook").addEventListener("click", (event) =>
+  train(true, event.detail === 0),
+);
 button("stop-cook").addEventListener("click", stopTraining);
 el<HTMLFormElement>("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -324,11 +351,16 @@ function stopGeneration() {
   }
 }
 button("stop-chat").addEventListener("click", stopGeneration);
+function batchOpening() {
+  return cookedBatch.split(/\s+/).slice(0, 3).join(" ");
+}
+el("try-cooked").addEventListener("click", (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const prompt = el<HTMLTextAreaElement>("chat-prompt");
+  if (!prompt.value.trim()) prompt.value = batchOpening();
+});
 button("try-dinner").addEventListener("click", () => {
-  el<HTMLTextAreaElement>("chat-prompt").value = cookedBatch
-    .split(/\s+/)
-    .slice(0, 3)
-    .join(" ");
+  el<HTMLTextAreaElement>("chat-prompt").value = batchOpening();
   el("chat-prompt").focus();
 });
 el("chat-prompt").addEventListener("keydown", (event) => {

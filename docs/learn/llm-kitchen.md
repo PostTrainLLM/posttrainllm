@@ -151,6 +151,11 @@ connects the real prepared batch, actual loss/step messages, checkpoint, and
 same-worker generation. It has no pretrained model, API, or added dependency.
 Steam animates while the worker is training; reduced-motion disables animation.
 
+After a training step, **Try my model** opens the table with the same checkpoint.
+It fills an empty prompt with the first three words of the cooked batch and
+preserves a typed prompt. Only submitting the prompt starts generation.
+The shortcut stays hidden while busy or when the prepared batch changes.
+
 Changing ingredients invalidates the prepared batch but preserves the old model
 with an explicit previous-batch notice. Recooking explicitly replaces it; Keep
 cooking is disabled until the original batch matches. Leaving the stove stops
