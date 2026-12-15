@@ -42,6 +42,7 @@ Environment:
   POSTTRAINLLM_BUILD_NUMBER      Numeric bundle build; default 1
   POSTTRAINLLM_BUILD_JOBS        Serial Swift build by default; set a positive integer
   POSTTRAINLLM_XCODE_PRODUCTS_DIR  Xcode products directory containing the compiled MLX resource bundle
+  POSTTRAINLLM_APP_HEALTH_NATIVE_PUBLIC_KEY  Optional project key for opt-in foreground session counts
 HELP
             exit 0
             ;;
@@ -57,6 +58,11 @@ SHORT_VERSION="${POSTTRAINLLM_VERSION:-0.1.0}"
 BUILD_VERSION="${POSTTRAINLLM_BUILD_NUMBER:-1}"
 SIGNING_IDENTITY="${POSTTRAINLLM_SIGNING_IDENTITY:--}"
 BUILD_JOBS="${POSTTRAINLLM_BUILD_JOBS:-1}"
+APP_HEALTH_NATIVE_PUBLIC_KEY="${POSTTRAINLLM_APP_HEALTH_NATIVE_PUBLIC_KEY:-}"
+if [[ -n "$APP_HEALTH_NATIVE_PUBLIC_KEY" && ! "$APP_HEALTH_NATIVE_PUBLIC_KEY" =~ ^ahk_native_[a-f0-9]{64}$ ]]; then
+    echo "POSTTRAINLLM_APP_HEALTH_NATIVE_PUBLIC_KEY must be an App Health native public key" >&2
+    exit 64
+fi
 if [[ "$CONFIG" == release ]]; then
     XCODE_CONFIGURATION=Release
 else
@@ -178,6 +184,9 @@ PLIST
 plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$BUILD_VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$SHORT_VERSION" "$APP/Contents/Info.plist"
+if [[ -n "$APP_HEALTH_NATIVE_PUBLIC_KEY" ]]; then
+    plutil -insert PostTrainLLMAppHealthNativePublicKey -string "$APP_HEALTH_NATIVE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+fi
 
 # PkgInfo — legacy but some macOS code paths still check for it.
 echo -n "APPL????" > "$APP/Contents/PkgInfo"
