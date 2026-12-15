@@ -21,7 +21,7 @@
 
       <!-- ================= FACTORY / POST-TRAINING THREAD (recent) ================= -->
 
-      <h2>The site you're reading — a dark research-lab redesign <span class="tag">shipped</span></h2>
+      <h2 id="devlog-redesign">The site you're reading — a dark research-lab redesign <span class="tag">shipped</span></h2>
       <p>
         The site had drifted into "clean editorial SaaS" — cohesive but AI-looking, and split
         across a bright web and a dark app. This pass unified everything into one
@@ -37,7 +37,7 @@
         web, <code>#48e5c2</code> teal in the app). One accent fixed it.</p>
       </div>
 
-      <h2>The factory loop closed — and the first ship-decision was "retry" <span class="tag">measured</span></h2>
+      <h2 id="devlog-factory-loop">The factory loop closed — and the first ship-decision was "retry" <span class="tag">measured</span></h2>
       <p>
         The north star stopped being "another surface" and became one canonical run:
         <code>target → data → post-train → eval → package → report</code>, ending in a documented
@@ -52,7 +52,7 @@
         still missing from the whole project is a run whose decision is <strong>ship</strong>.</p>
       </div>
 
-      <h2>The DPO saga — a policy collapse, then a base-model prior <span class="tag fail">honest miss</span></h2>
+      <h2 id="devlog-dpo-saga">The DPO saga — a policy collapse, then a base-model prior <span class="tag fail">honest miss</span></h2>
       <p>
         The SQL specialist generated correct queries wrapped in prose ("Answer: SELECT …;
         Explanation: …"). The goal: strip the wrapper without losing execution accuracy. Three runs,
@@ -72,6 +72,10 @@
         (constrained decoding), not a preference-tuning one. A clean negative result: composed DPO
         is ruled out for output hygiene.
       </p>
+      <p>
+        <a href="/artifacts/qwen06-sql-routed-v1#qwen06-sql-routed-v1-output-hygiene-dpo-retries-composed-50-heldout-rows-">Compare all three runs on 50 held-out examples</a>
+        or <a href="/docs/attempt-ledger/#hygiene-dpo-higher-pressure-retry-2026-07-11">see why higher pressure still left SQL wrapped in prose</a>.
+      </p>
       <div class="block lesson">
         <p><strong>Lesson.</strong> Record the binary provenance. The 2026-06-25 release build scored
         the same predictions at 0.000 where the debug build scored 0.860 — it composed multi-LoRA
@@ -79,7 +83,7 @@
         trusting a candidate number.</p>
       </div>
 
-      <h2>Frontier parity at 4B — the distillation that worked <span class="tag">measured win</span></h2>
+      <h2 id="devlog-frontier-parity-4b">Frontier parity at 4B — the distillation that worked <span class="tag">measured win</span></h2>
       <p>
         The clearest win in the repo: a Qwen3-4B distilled on multi-turn file-ops trajectories
         reached <strong>100%</strong> on the BFCL hard gate, up from 58%. The honest cost is on the
@@ -88,7 +92,7 @@
         without its regression would have been marketing.
       </p>
 
-      <h2>The eval that was broken <span class="tag fail">honest miss</span></h2>
+      <h2 id="devlog-broken-eval">The eval that was broken <span class="tag fail">honest miss</span></h2>
       <p>
         Early on, a fine-tune looked like it beat its baseline — until the baseline turned out to be
         non-reproducible and the v1 fixture set was measuring the wrong thing. The whole factory's
@@ -98,7 +102,7 @@
         expensive bug in the project.
       </p>
 
-      <h2>The Mac runtime — MLX-Swift, OpenAI-compatible, on one machine <span class="tag">shipped</span></h2>
+      <h2 id="devlog-mac-runtime">The Mac runtime — MLX-Swift, OpenAI-compatible, on one machine <span class="tag">shipped</span></h2>
       <p>
         The factory is a native Swift/MLX CLI — 100+ subcommands, one binary. It serves an
         OpenAI- and Ollama-compatible endpoint on one socket (Continue.dev and any OpenAI client
@@ -108,7 +112,7 @@
         override builds it without a global system change.
       </p>
 
-      <h2>Learning from <code>y = mx + b</code> up <span class="tag">shipped</span></h2>
+      <h2 id="devlog-curriculum">Learning from <code>y = mx + b</code> up <span class="tag">shipped</span></h2>
       <p>
         Running alongside the build is a ground-up curriculum: ten modules from "a model is a
         parameterized function" to a self-improving factory, each with a toy exercise, a repo anchor,
@@ -124,7 +128,7 @@
       didn't, and why</em>.</p>
 
       <!-- ================================================================ -->
-      <h2>Memory64 — breaking the 4 GB tab ceiling <span class="tag">measured win</span></h2>
+      <h2 id="devlog-memory64">Memory64 — breaking the 4 GB tab ceiling <span class="tag">measured win</span></h2>
 
       <p>
         Before this work, the browser playground couldn't allocate a model bigger than
@@ -170,7 +174,7 @@ freed cleanly</pre>
       </div>
 
       <!-- ================================================================ -->
-      <h2>Matmul kernel sweep — what worked, what didn't <span class="tag">measured win</span></h2>
+      <h2 id="devlog-matmul-sweep">Matmul kernel sweep — what worked, what didn't <span class="tag">measured win</span></h2>
 
       <p>
         Most of training time is matmul. So most of the speed work was matmul. The bench
@@ -291,7 +295,7 @@ size 2048:  blocked4 10.15 ms vs blocked8 11.52 ms (0.88×)</pre>
       </div>
 
       <!-- ================================================================ -->
-      <h2>Speed evolution — the cumulative picture <span class="tag">mixed evidence</span></h2>
+      <h2 id="devlog-speed-evolution">Speed evolution — the cumulative picture <span class="tag">mixed evidence</span></h2>
 
       <p>
         WASM stages retain direct measurements. WebGPU rows retain the historical
@@ -321,7 +325,7 @@ size 2048:  blocked4 10.15 ms vs blocked8 11.52 ms (0.88×)</pre>
       </p>
 
       <!-- ================================================================ -->
-      <h2>The lever that actually shipped — Flash Attention 2 <span class="tag">measured win</span></h2>
+      <h2 id="devlog-fa2">The lever that actually shipped — Flash Attention 2 <span class="tag">measured win</span></h2>
 
       <p>
         This was originally the headline entry in the "what's next" list. It
@@ -372,7 +376,7 @@ WebGPU + FA2 fwd
       </div>
 
       <!-- ================================================================ -->
-      <h2>What's next — what genuinely remains <span class="tag">projected</span></h2>
+      <h2 id="devlog-whats-next">What's next — what genuinely remains <span class="tag">projected</span></h2>
 
       <p>
         Most of the speed work is done. Two real threads left:
@@ -395,7 +399,7 @@ WebGPU + FA2 fwd
       </ul>
 
       <!-- ================================================================ -->
-      <h2>The bug that wasn't in any kernel <span class="tag fail">honest miss</span></h2>
+      <h2 id="devlog-integration-bug">The bug that wasn't in any kernel <span class="tag fail">honest miss</span></h2>
 
       <p>
         The most expensive bug in this project never made it into a WGSL file. The
@@ -451,7 +455,7 @@ WebGPU + FA2 fwd
       </div>
 
       <!-- ================================================================ -->
-      <h2>Notes on pair-programming with AI</h2>
+      <h2 id="devlog-pair-programming">Notes on pair-programming with AI</h2>
 
       <p>
         Most of this work was done in conversation with Claude. A few things that stood out:
