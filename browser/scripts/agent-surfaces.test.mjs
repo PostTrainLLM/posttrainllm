@@ -221,3 +221,18 @@ test("drift check ignores only generated date metadata across build days", async
     await writeFile(file, body);
   }
 });
+
+test("each devlog feed GUID opens a unique authored heading", async () => {
+  const html = await readFile(
+    new URL("src/content/public/devlog.html", root),
+    "utf8",
+  );
+  const feed = await readFile(new URL("dist/devlog/rss.xml", root), "utf8");
+  const ids = Array.from(
+    feed.matchAll(/<link>[^<]+\/devlog#([^<]+)<\/link>/g),
+    (m) => m[1],
+  );
+  assert.equal(new Set(ids).size, 14);
+  const headings = Array.from(html.matchAll(/<h2 id="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(headings.sort(), ids.sort());
+});
