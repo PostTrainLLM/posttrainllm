@@ -332,3 +332,74 @@ test(
     assert.equal(stderr, "");
   },
 );
+
+test("Serve counters are opt-in and only read the configured local runtime", async (t) => {
+  const { createServer } = await import("node:http");
+  const name = "get_local_serve_status";
+  let requests = 0;
+  const status = {
+    service: "posttrainllm.serve.v1",
+    ready: true,
+    openai: 3,
+    ollama: 1,
+  };
+  const server = createServer((req, res) => {
+    assert.equal(req.url, "/v1/posttrainllm/status");
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers["x-posttrainllm-status"], "1");
+    const replies = [
+      status,
+      { ...status, service: "other" },
+      { ...status, openai: false },
+      { ...status, path: "PRIVATE" },
+    ];
+    const value = replies[requests++];
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(value));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const args = ["--local-serve-port", String(server.address().port)];
+  async function run(options, input = {}) {
+    const child = spawn("python3", [SERVER, ...options], {
+      stdio: ["pipe", "pipe", "inherit"],
+      timeout: 8000,
+    });
+    const lines = createInterface({ input: child.stdout });
+    const messages = [
+      {
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "fixture", version: "1" },
+        },
+      },
+      { method: "tools/list", params: {} },
+      { method: "tools/call", params: { name, arguments: input } },
+    ];
+    child.stdin.end(
+      messages
+        .map((m, i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, ...m }))
+        .join("\n") + "\n",
+    );
+    const output = [];
+    for await (const line of lines) output.push(JSON.parse(line).result);
+    assert.equal(
+      output[1].tools.some((tool) => tool.name === name),
+      options.length > 0,
+    );
+    assert.doesNotMatch(JSON.stringify(output[2]), /PRIVATE/);
+    return output[2];
+  }
+  assert.equal((await run([])).isError, true);
+  assert.equal((await run(args, { port: 80 })).isError, true);
+  assert.equal(requests, 0);
+  assert.deepEqual(JSON.parse((await run(args)).content[0].text), status);
+  for (let i = 0; i < 3; i++) assert.equal((await run(args)).isError, true);
+  assert.equal(requests, 4);
+  server.close();
+  await once(server, "close");
+  assert.equal((await run(args)).isError, true);
+});

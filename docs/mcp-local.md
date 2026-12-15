@@ -243,3 +243,10 @@ gate does not launch a model, update a baseline, or write factory-run evidence.
 Run `python3 scripts/mcp/smoke.py` and
 `node --test scripts/mcp/stdio-client.test.mjs` to verify both protocol versions,
 synthetic log summaries, and evidence from the public revision.
+
+To inspect an already running Serve process, append `--local-serve-port 8080`
+to the existing server arguments, replacing 8080 with the trusted local port.
+The optional `get_local_serve_status` tool takes no arguments. It checks
+`127.0.0.1` and reports readiness and OpenAI and Ollama generation attempts
+since startup, including invalid requests. It never starts a model. A missing
+or incompatible runtime returns an error. Omit the flag to disable the tool.

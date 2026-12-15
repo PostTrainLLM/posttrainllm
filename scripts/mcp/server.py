@@ -2788,7 +2788,27 @@ def main() -> int:
         metavar="ABSOLUTE_PATH",
         help="Expose read-only native tools through a trusted installed PostTrainLLM CLI.",
     )
+    parser.add_argument(
+        "--local-serve-port",
+        type=int,
+        help="Read Serve counters on this loopback port.",
+    )
     options = parser.parse_args()
+    if options.local_serve_port is not None:
+        if not 1024 <= options.local_serve_port <= 65535:
+            parser.error("--local-serve-port requires a port between 1024 and 65535")
+        import serve_status
+
+        def status(_: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return serve_status.read(options.local_serve_port)
+            except ValueError:
+                return _tool_error("Local Serve status unavailable.")
+
+        tool = serve_status.TOOL
+        TOOLS.append(tool)
+        TOOL_SCHEMAS[tool["name"]] = tool["inputSchema"]
+        TOOL_HANDLERS[tool["name"]] = status
     local_factory_status = options.local_factory_status
     local_factory_scorecards = options.local_factory_scorecards
     if options.native_model_check_cli is not None:
