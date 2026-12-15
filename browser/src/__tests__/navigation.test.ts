@@ -18,6 +18,7 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
   const flushForNavigation = vi.fn().mockResolvedValue(true);
   const appHealth = { track, flush, flushForNavigation };
   const assign = vi.fn();
+  const querySelector = vi.fn();
   const fetch = vi.fn().mockResolvedValue({});
   const preventDefault = vi.fn();
   const handlers: Record<string, (event: unknown) => void> = {};
@@ -27,6 +28,7 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
     };
   runInNewContext(script, {
     document: {
+      querySelector,
       visibilityState: "visible",
       documentElement: { dataset: { telemetry: "enabled" } },
       getElementById: () => evidence && { addEventListener: add("exercise") },
@@ -74,6 +76,7 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
     click,
     anchor,
     assign,
+    querySelector,
     preventDefault,
     fetch,
     ...appHealth,
@@ -194,3 +197,20 @@ it("leaves an unresponsive fallback after a single attempt", async () => {
   expect(t.flush).toHaveBeenCalledOnce();
   expect(t.assign).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])(
+  "keeps noncancelable clicks and inherited target navigation native, evidence=%s",
+  async (evidence) => {
+    const t = setup(evidence);
+    t.click({ cancelable: false });
+    const inherited = setup(evidence);
+    inherited.querySelector.mockReturnValue({ target: "_blank" });
+    inherited.click();
+    await vi.runAllTimersAsync();
+    for (const link of [t, inherited]) {
+      expect(link.preventDefault).not.toHaveBeenCalled();
+      expect(link.flushForNavigation).not.toHaveBeenCalled();
+      expect(link.assign).not.toHaveBeenCalled();
+    }
+  },
+);

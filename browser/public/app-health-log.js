@@ -54,6 +54,7 @@
   function handoff(e, anchor, tracker) {
     if (
       !anchor ||
+      e.cancelable === false ||
       e.button !== 0 ||
       e.metaKey ||
       e.ctrlKey ||
@@ -63,6 +64,7 @@
       anchor.hasAttribute("download") ||
       anchor.hasAttribute("referrerpolicy") ||
       anchor.relList?.contains("noreferrer") ||
+      (!anchor.target && document.querySelector("base[target]")) ||
       (anchor.target && anchor.target.toLowerCase() !== "_self") ||
       (!tracker.flushForNavigation && !tracker.flush)
     )
