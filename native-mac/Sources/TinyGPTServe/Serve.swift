@@ -752,31 +752,8 @@ extension Serve {
                 return
             }
 
-            if request.method == "GET" && request.path == "/v1/posttrainllm/status" {
-                guard host == "127.0.0.1",
-                      request.headers["host"] == "127.0.0.1:\(port)",
-                      request.headers["x-posttrainllm-status"] == "1",
-                      request.headers["origin"] == nil else {
-                    respond(clientFd: clientFd, status: 404, body: "not found")
-                    return
-                }
-                let counts = requestLock.withLock { (openAIRequests, ollamaRequests) }
-                respondJSON(clientFd: clientFd, status: 200, payload: [
-                    "service": "posttrainllm.serve.v1", "ready": true,
-                    "openai": counts.0, "ollama": counts.1
-                ])
-                return
-            }
-
-            // Health check / model listing.
-            if request.method == "GET" && request.path == "/v1/models" {
-                let payload: [String: Any] = [
-                    "object": "list",
-                    "data": [
-                        ["id": "posttrainllm", "object": "model", "owned_by": "posttrainllm"]
-                    ]
-                ]
-                respondJSON(clientFd: clientFd, status: 200, payload: payload)
+            if request.method == "GET" {
+                handleRead(request, clientFd: clientFd)
                 return
             }
 
@@ -807,15 +784,6 @@ extension Serve {
             // configured with `provider: ollama` talk to posttrainllm directly.
             // NDJSON streaming (not SSE); shared generation core with the
             // OpenAI handlers above. See docs/integrations/continue_provider.md.
-            if request.method == "GET" && request.path == "/api/tags" {
-                handleOllamaTags(clientFd: clientFd)
-                return
-            }
-            if request.method == "GET" && request.path == "/api/version" {
-                respondJSON(clientFd: clientFd, status: 200,
-                             payload: ["version": "0.5.0-posttrainllm"])
-                return
-            }
             if request.method == "POST" && request.path == "/api/show" {
                 handleOllamaShow(clientFd: clientFd, body: request.body)
                 return
@@ -2133,6 +2101,47 @@ extension Serve {
             head += "\r\n"
             writeAll(clientFd: clientFd, data: Data(head.utf8))
             writeAll(clientFd: clientFd, data: Data(bytes))
+        }
+
+        private func handleRead(_ request: HTTPRequest, clientFd: Int32) {
+            if request.path == "/v1/posttrainllm/status" {
+                guard host == "127.0.0.1",
+                      request.headers["host"] == "127.0.0.1:\(port)",
+                      request.headers["x-posttrainllm-status"] == "1",
+                      request.headers["origin"] == nil else {
+                    respond(clientFd: clientFd, status: 404, body: "not found")
+                    return
+                }
+                let counts = requestLock.withLock { (openAIRequests, ollamaRequests) }
+                respondJSON(clientFd: clientFd, status: 200, payload: [
+                    "service": "posttrainllm.serve.v1", "ready": true,
+                    "openai": counts.0, "ollama": counts.1
+                ])
+                return
+            }
+
+            // Health check / model listing.
+            if request.path == "/v1/models" {
+                let payload: [String: Any] = [
+                    "object": "list",
+                    "data": [
+                        ["id": "posttrainllm", "object": "model", "owned_by": "posttrainllm"]
+                    ]
+                ]
+                respondJSON(clientFd: clientFd, status: 200, payload: payload)
+                return
+            }
+
+            if request.path == "/api/tags" {
+                handleOllamaTags(clientFd: clientFd)
+                return
+            }
+            if request.path == "/api/version" {
+                respondJSON(clientFd: clientFd, status: 200,
+                             payload: ["version": "0.5.0-posttrainllm"])
+                return
+            }
+            respond(clientFd: clientFd, status: 404, body: "not found: GET \(request.path)")
         }
 
         private func respondJSON(clientFd: Int32, status: Int, payload: [String: Any]) {

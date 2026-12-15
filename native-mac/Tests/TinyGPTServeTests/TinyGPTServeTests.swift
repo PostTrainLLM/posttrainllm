@@ -114,7 +114,7 @@ final class TinyGPTServeTests: XCTestCase {
         for path in ["/v1/chat/completions", "/v1/completions", "/api/chat", "/api/generate"] {
             var req = URLRequest(url: URL(string: base + path)!)
             req.httpMethod = "POST"
-            req.httpBody = Data("{".utf8)
+            req.httpBody = Data("[]".utf8)
             XCTAssertEqual(blockingRequest(req).1, 400)
         }
         try check(2)
