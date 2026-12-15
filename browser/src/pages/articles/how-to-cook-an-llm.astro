@@ -313,7 +313,7 @@ const canonical = "https://posttrainllm.com/articles/how-to-cook-an-llm";
           commonly learns by predicting the next token in a sequence.
         </p>
         <div class="exercise">
-          <p class="eyebrow">Your batch → your weights</p><h3>
+          <p class="eyebrow">Your batch → your weights</p><h3 id="stove-title">
             Turn on the heat.
           </h3>
           <p>Train on your batch, right here in your browser.</p>
@@ -341,6 +341,9 @@ const canonical = "https://posttrainllm.com/articles/how-to-cook-an-llm";
             value="0"
             aria-label="Training progress"></progress>
           <div class="exercise-actions">
+            <a href="#chat" id="try-cooked" class="primary" hidden
+              >Try my model →</a
+            >
             <button type="button" id="cook-step" class="primary"
               >Cook my model →</button
             ><button type="button" id="stop-cook" class="secondary" disabled

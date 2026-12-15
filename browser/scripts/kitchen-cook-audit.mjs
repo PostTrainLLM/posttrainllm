@@ -177,8 +177,10 @@ try {
         delete window.__cookStopStep;
       });
     }
+    const shortcut = page.locator("#try-cooked");
+    assert(await shortcut.isHidden(), "Untrained weights offered a trial");
     const start = Date.now();
-    await page.locator("#cook-step").click();
+    await page.locator("#cook-step").press("Enter");
     await page.waitForFunction(
       () => document.querySelector("#send-chat").disabled === false,
       { timeout: 15000 },
@@ -197,6 +199,28 @@ try {
       "Cooked stove navigation below viewport",
     );
     if (!live) {
+      const before = await page.evaluate(() => window.__cookingMessages);
+      assertEqual.equal(
+        await page.evaluate(() => document.activeElement.id),
+        "try-cooked",
+      );
+      await page.keyboard.press("Enter");
+      const prompt = page.locator("#chat-prompt");
+      assertEqual.equal(
+        await prompt.inputValue(),
+        batch.split(/\s+/).slice(0, 3).join(" "),
+      );
+      await prompt.fill("My own prompt");
+      await page.goBack();
+      await page.waitForURL("**#base-recipe");
+      await shortcut.click();
+      assertEqual.equal(await prompt.inputValue(), "My own prompt");
+      assertEqual.deepEqual(
+        await page.evaluate(() => window.__cookingMessages),
+        before,
+      );
+      assertEqual.deepEqual(await trackedEvents(), [["cook_completed"]]);
+      await page.locator('[data-journey-link][href="#base-recipe"]').click();
       await page.locator("#reset-cook").click();
       await page.locator("#stop-cook").click();
       await page.waitForFunction(
