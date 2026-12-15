@@ -82,6 +82,7 @@ const pageStyle = `
         margin: 0;
       }
 
+      h2[id^="devlog-"] { scroll-margin-top: 6rem; }
       h2 {
         font: 500 21px/1.25 var(--font-sans);
         margin: 56px 0 14px;
@@ -148,6 +149,7 @@ const pageStyle = `
         margin: 16px 0;
         font: 13px/1.4 var(--font-mono);
       }
+      @media (max-width: 520px) { .wrap th, .wrap td { overflow-wrap: anywhere; padding-inline: 5px; } }
       th, td {
         text-align: left;
         padding: 8px 12px;

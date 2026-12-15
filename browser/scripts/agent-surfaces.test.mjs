@@ -88,6 +88,33 @@ test("extracted authored fragments retain original content except terminal white
   }
 });
 
+test("each RSS permalink opens its own devlog heading", async () => {
+  const xml = await readFile(new URL("dist/devlog/rss.xml", root), "utf8");
+  const page = await readFile(new URL("dist/devlog.html", root), "utf8");
+  const normalize = (text) =>
+    text
+      .replace(/<[^>]+>/g, "")
+      .replace(/&apos;|&quot;|"/g, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
+  assert.ok(items.length >= 14);
+  const seen = new Set();
+  for (const [, item] of items) {
+    const link = item.match(/<link>([^<]+)<\/link>/)?.[1];
+    assert.ok(link?.startsWith(`${origin}/devlog#devlog-`));
+    assert.ok(item.includes(`<guid isPermaLink="true">${link}</guid>`));
+    assert.ok(!seen.has(link), link);
+    seen.add(link);
+    const target = `id="${new URL(link).hash.slice(1)}"`;
+    assert.equal(page.split(target).length, 2, link);
+    const heading = page.split(`<h2 ${target}>`)[1]?.split(/<span|<\/h2>/)[0];
+    const title = item.match(/<title>([^<]+)<\/title>/)?.[1];
+    assert.ok(title && heading, link);
+    assert.equal(normalize(heading), normalize(title), link);
+  }
+});
+
 test("built registry is complete, public, and advertised in each canonical page", async () => {
   const catalog = JSON.parse(
     await readFile(new URL("dist/api/md/_catalog", root), "utf8"),
