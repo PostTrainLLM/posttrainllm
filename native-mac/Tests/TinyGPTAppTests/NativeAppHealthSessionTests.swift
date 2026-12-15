@@ -44,7 +44,7 @@ struct NativeAppHealthSessionTests {
 
     @Test(.timeLimit(.minutes(1)))
     @MainActor
-    func revocationBlocksTheSdkRetryOfAnInFlightSession() async throws {
+    func revocationCancelsTheInFlightSessionWithoutRetry() async throws {
         let (requests, requestStarted) = AsyncStream<Void>.makeStream()
         let (responses, allowResponse) = AsyncStream<Void>.makeStream()
         let upstream = FirstRequestFailsTransport(requestStarted: requestStarted, responses: responses)
@@ -67,7 +67,8 @@ struct NativeAppHealthSessionTests {
         let attempts = await upstream.attempts
         let diagnostics = await client.diagnostics()
         #expect(attempts == 1)
-        #expect(diagnostics.retries == 1)
+        #expect(diagnostics.retries == 0)
+        #expect(await upstream.cancelled)
         await client.close()
     }
 
@@ -82,6 +83,7 @@ private actor FirstRequestFailsTransport: AppHealthTransport {
     private let requestStarted: AsyncStream<Void>.Continuation
     private let responses: AsyncStream<Void>
     private(set) var attempts = 0
+    private(set) var cancelled = false
 
     init(requestStarted: AsyncStream<Void>.Continuation, responses: AsyncStream<Void>) {
         self.requestStarted = requestStarted
@@ -94,6 +96,7 @@ private actor FirstRequestFailsTransport: AppHealthTransport {
         requestStarted.yield(())
         var pending = responses.makeAsyncIterator()
         _ = await pending.next()
+        cancelled = Task.isCancelled
         return AppHealthResponse(statusCode: 500)
     }
 }

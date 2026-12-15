@@ -51,7 +51,14 @@ final class NativeAppHealthSession {
 @MainActor
 final class NativeAppHealthTransport: AppHealthTransport {
     private let underlying: any AppHealthTransport
-    var isActive = false
+    private var pending: [UUID: Task<AppHealthResponse, Error>] = [:]
+    var isActive = false {
+        didSet {
+            if !isActive {
+                for task in pending.values { task.cancel() }
+            }
+        }
+    }
 
     init(underlying: any AppHealthTransport = AppHealthURLSessionTransport()) {
         self.underlying = underlying
@@ -60,6 +67,20 @@ final class NativeAppHealthTransport: AppHealthTransport {
     func send(_ request: URLRequest) async throws -> AppHealthResponse {
         // The SDK retries serialized requests, so recheck consent on every send.
         guard isActive else { return AppHealthResponse(statusCode: 403) }
-        return try await underlying.send(request)
+        let id = UUID()
+        let task = Task { [underlying] in
+            try Task.checkCancellation()
+            return try await underlying.send(request)
+        }
+        pending[id] = task
+        defer { pending[id] = nil }
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+        }
+        // A revoked request must not become an SDK retry after re-enabling.
+        guard !task.isCancelled else { return AppHealthResponse(statusCode: 403) }
+        return try result.get()
     }
 }
