@@ -96,6 +96,31 @@ final class TinyGPTServeTests: XCTestCase {
         XCTAssertEqual(list?.first?["id"] as? String, "posttrainllm")
     }
 
+    func test_localStatusCountsOnlyGenerationAttempts() throws {
+        let server = try Serve.start(modelPath: resolveModelPathOrSkip(), host: "127.0.0.1", port: 0)
+        defer { server.stop() }
+        let base = "http://127.0.0.1:\(server.port)"
+        var probe = URLRequest(url: URL(string: base + "/v1/posttrainllm/status")!)
+        XCTAssertEqual(blockingRequest(probe).1, 404)
+        probe.setValue("1", forHTTPHeaderField: "X-PostTrainLLM-Status")
+        func check(_ count: Int) throws {
+            let (data, code) = blockingRequest(probe)
+            XCTAssertEqual(code, 200)
+            let value = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+            XCTAssertEqual(value, ["service": "posttrainllm.serve.v1", "ready": true,
+                                   "openai": count, "ollama": count] as NSDictionary)
+        }
+        try check(0)
+        for path in ["/v1/chat/completions", "/v1/completions", "/api/chat", "/api/generate"] {
+            var req = URLRequest(url: URL(string: base + path)!)
+            req.httpMethod = "POST"
+            req.httpBody = Data("{".utf8)
+            XCTAssertEqual(blockingRequest(req).1, 400)
+        }
+        try check(2)
+        try check(2)
+    }
+
     /// Verifies a /v1/chat/completions request returns a well-formed
     /// ChatCompletion. We don't assert on the content (it's whatever the
     /// loaded model produces) but we do require the JSON shape to match

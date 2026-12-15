@@ -321,6 +321,10 @@ extension Serve {
         private let listenFd: Int32
         private let inferenceQueue: DispatchQueue
         private let toolMetricsQueue: DispatchQueue
+        // Attempts count once on dispatch, including malformed generation requests.
+        private let requestLock = NSLock()
+        private var openAIRequests = 0
+        private var ollamaRequests = 0
         private var running: Bool = true
 
         init(listenFd: Int32, host: String, port: UInt16,
@@ -747,6 +751,22 @@ extension Serve {
                 return
             }
 
+            if request.method == "GET" && request.path == "/v1/posttrainllm/status" {
+                guard host == "127.0.0.1",
+                      request.headers["host"] == "127.0.0.1:\(port)",
+                      request.headers["x-posttrainllm-status"] == "1",
+                      request.headers["origin"] == nil else {
+                    respond(clientFd: clientFd, status: 404, body: "not found")
+                    return
+                }
+                let counts = requestLock.withLock { (openAIRequests, ollamaRequests) }
+                respondJSON(clientFd: clientFd, status: 200, payload: [
+                    "service": "posttrainllm.serve.v1", "ready": true,
+                    "openai": counts.0, "ollama": counts.1
+                ])
+                return
+            }
+
             // Health check / model listing.
             if request.method == "GET" && request.path == "/v1/models" {
                 let payload: [String: Any] = [
@@ -765,10 +785,12 @@ extension Serve {
             }
 
             if request.method == "POST" && request.path == "/v1/chat/completions" {
+                requestLock.withLock { openAIRequests += 1 }
                 handleChatCompletions(clientFd: clientFd, body: request.body)
                 return
             }
             if request.method == "POST" && request.path == "/v1/completions" {
+                requestLock.withLock { openAIRequests += 1 }
                 handleCompletions(clientFd: clientFd, body: request.body)
                 return
             }
@@ -798,10 +820,12 @@ extension Serve {
                 return
             }
             if request.method == "POST" && request.path == "/api/chat" {
+                requestLock.withLock { ollamaRequests += 1 }
                 handleOllamaChat(clientFd: clientFd, body: request.body)
                 return
             }
             if request.method == "POST" && request.path == "/api/generate" {
+                requestLock.withLock { ollamaRequests += 1 }
                 handleOllamaGenerate(clientFd: clientFd, body: request.body)
                 return
             }
