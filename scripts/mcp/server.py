@@ -2789,7 +2789,9 @@ def main() -> int:
         help="Expose read-only native tools through a trusted installed PostTrainLLM CLI.",
     )
     parser.add_argument(
-        "--local-serve-port", type=int, help="Read Serve counters on this loopback port."
+        "--local-serve-port",
+        type=int,
+        help="Read Serve counters on this loopback port.",
     )
     options = parser.parse_args()
     if options.local_serve_port is not None:

@@ -15,6 +15,7 @@ import TinyGPTModel
 // Artifact lifecycle sidecars are validated before base or adapter bytes load.
 //
 // Wire-up:
+//   GET  /v1/posttrainllm/status  — loopback readiness and generation attempt counts
 //   POST /v1/chat/completions     — chat-style requests (messages: [...])
 //   POST /v1/completions          — plain text completion (prompt: "...")
 //   GET  /v1/models               — list "posttrainllm" so clients can probe readiness
