@@ -1,7 +1,11 @@
 # LLM Quality Benchmark Landscape, May 2026 — Survey for posttrainllm
 
-*Research compiled by an Explore subagent on 2026-05-29 to cover the gap
-between my Jan 2026 knowledge cutoff and current state. Includes URLs.*
+An Explore research agent compiled this survey on May 29, 2026, to cover
+developments since the January 2026 knowledge cutoff. The survey summarizes
+published claims without independently verifying the scores. Check the
+linked sources for current rankings.
+
+For a worked example, [compare two local routers on the same test and check the results offline](https://posttrainllm.com/evaluate-local-llm).
 
 ## 1. Open LLM Leaderboard
 
