@@ -27,7 +27,7 @@ const artifactHrefs: Record<string, string> = {
   "fileops-qwen3-4b-rest-fused": "/artifacts/qwen3-4b-rest-fused",
   "needle2-base-public-gate": "/artifacts/needle2-tool-selection",
   "needle2-task-catalog-ablation": "/artifacts/needle2-tool-selection",
-  "pace-planner-v8": "/artifacts/pace-intent-router-v8",
+  "pace-intent-router-v8-sealed": "/artifacts/pace-intent-router-v8",
   "parakeet-wgsl-browser-asr-smoke": "/artifacts/parakeet-wgsl-browser-asr",
   "sql-routed-v1": "/artifacts/qwen06-sql-routed-v1",
   "vibethinker-3b-agentic-distilled":

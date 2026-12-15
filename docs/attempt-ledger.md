@@ -1223,13 +1223,15 @@ Historical artifact evidence, not newly reproduced or shipped capability.
 
 ### Pace intent router v8 sealed rejection
 
-- Evidence: Synthetic holdout 95.5%; official sealed V1 57.1% (unknown 55.6%), router p50 3.8 ms.
+- Evidence: Pace v8 scored 95.5% on 14,995 source-matched synthetic cases. On 63 fresh synthetic cases in sealed V1, it scored 36/63 (57.1%) on each of two passes, with 55.6% unknown recall and 3.8 ms mean warm latency.
 - Status: `rejected`.
-- Failure reason: Synthetic phrasing generalization and confidence failed on independently sealed states.
-- Lesson: A fast classifier can learn the generator rather than the action policy.
-- Next action: Retain as a rejected baseline; require policy-adjudicated fresh cases before a successor.
+- Failure reason: Pace v8 missed 27 of 63 fresh phrasings on each pass. Qwen3 4B got 59/63 right on the same cases, so the speed advantage did not justify replacing it.
+- Lesson: Check new phrasings from a separate source before trusting accuracy on examples from the training generator.
+- Next action: Keep v8 as a latency baseline. Evaluate any successor on a new sealed set.
 - Confidence: `exact`.
-- Source: [pace-intent-router-v8-sealed](https://github.com/PostTrainLLM/posttrainllm/blob/23a61e02bbc6704507cd51316ddd1aac7477c7c7/specialists/pace-intent-router-v8/model_card.md); [Pace PR #201](https://github.com/HeyPace/pace/pull/201).
+- Evidence files: [original scores](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/specialists/pace-intent-router-v8/eval_report.json), [sealed comparison](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/pace-intent-sealed-v1.md), [Pace receipt](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/receipts/pace-intent-router-v8-sealed-v1.json), [Qwen receipt](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/receipts/qwen3-4b-intent-sealed-v1.json), [cohort](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/cohort-v1.json).
+- [Check your latency budget](https://posttrainllm.com/examples/router-budget.py) offline with the public aggregates. The sealed cases remain private.
+- Background: [historical model card](https://github.com/PostTrainLLM/posttrainllm/blob/23a61e02bbc6704507cd51316ddd1aac7477c7c7/specialists/pace-intent-router-v8/model_card.md) and [Pace PR #201](https://github.com/HeyPace/pace/pull/201) for the later next-step experiment.
 
 ### Pace next-step Jev teacher development baseline
 

@@ -3,6 +3,7 @@
 Run python3 router-budget.py --accuracy 90 --ms 100
 Source: https://posttrainllm.com/evaluate-local-llm#pace-v8
 Scores: https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/cohort-v1.json
+Pace timing: https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/specialists/pace-intent-router-v8/eval_report.json
 
 Both passes gave consistent answers on the same 63 synthetic cases.
 Use exact counts and reported mean warm times. No inference or network.
@@ -13,8 +14,8 @@ import math
 
 CASES = 63
 ROUTERS = (
-    ("Pace v8", 36, 3.8),
-    ("Qwen3 4B 4-bit", 59, 211),
+    ("Pace v8", 36, 3.8020923024132136, 0),
+    ("Qwen3 4B 4-bit", 59, 211, 0.5),
 )
 
 
@@ -31,15 +32,22 @@ def main():
         parser.error("Use an accuracy from 0 to 100 and a finite, nonnegative time.")
 
     print(f"Target: at least {args.accuracy:g}% accuracy within {args.ms:g} ms")
-    for name, correct, ms in ROUTERS:
+    print("Comparing measured warm means. Individual requests may take longer.")
+    print("Qwen reports whole ms. Assume nearest-ms rounding (±0.5 ms).")
+    for name, correct, ms, margin in ROUTERS:
         accuracy = 100 * correct / CASES
         misses = []
         if accuracy < args.accuracy:
             misses.append("accuracy")
-        if ms > args.ms:
+        if ms - margin > args.ms:
             misses.append("latency")
-        outcome = "Misses " + " and ".join(misses) if misses else "Passes both"
-        print(f"{name}: {correct}/{CASES} ({accuracy:.1f}%), {ms:g} ms. {outcome}.")
+        if misses:
+            outcome = "Misses " + " and ".join(misses)
+        elif args.ms < ms + margin:
+            outcome = "Inconclusive at this latency limit due to rounding"
+        else:
+            outcome = "Passes both"
+        print(f"{name}: {correct}/{CASES} ({accuracy:.5f}%), {ms:g} ms. {outcome}.")
 
 
 if __name__ == "__main__":

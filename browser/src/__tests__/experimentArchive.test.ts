@@ -59,7 +59,7 @@ describe("experiment archive navigation", () => {
     }
   });
 
-  it("sends Needle and Parakeet experiments to their public artifacts", () => {
+  it("routes retained experiments to their own public evidence", () => {
     const byId = Object.fromEntries(
       attemptPayload.attempts.map((attempt) => [attempt.id, attempt]),
     );
@@ -71,6 +71,13 @@ describe("experiment archive navigation", () => {
     );
     expect(experimentPublicHref(byId["parakeet-wgsl-browser-asr-smoke"])).toBe(
       "/artifacts/parakeet-wgsl-browser-asr",
+    );
+
+    expect(experimentPublicHref(byId["pace-planner-v8"])).toBe(
+      "/docs/learn/eval-matrix-2026-06-08",
+    );
+    expect(experimentPublicHref(byId["pace-intent-router-v8-sealed"])).toBe(
+      "/artifacts/pace-intent-router-v8",
     );
 
     const artifactHrefs = new Set(
