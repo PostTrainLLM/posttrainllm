@@ -6,6 +6,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 PROBE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -22,6 +23,7 @@ def run(
     timeout_seconds: float,
     max_output_bytes: int,
     pass_fds: tuple[int, ...] = (),
+    stdin: BinaryIO | None = None,
     expected_exit_codes: tuple[int, ...] = (0,),
 ) -> bytes:
     deadline = time.monotonic() + timeout_seconds
@@ -30,7 +32,7 @@ def run(
         cwd=cwd,
         pass_fds=pass_fds,
         env={"PATH": PROBE_PATH, "LANG": "en_US.UTF-8"},
-        stdin=subprocess.DEVNULL,
+        stdin=stdin if stdin is not None else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         start_new_session=True,
