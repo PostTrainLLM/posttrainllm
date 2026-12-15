@@ -21,9 +21,9 @@ tags:
 
 A 49.5M-parameter intent classifier trained from scratch on a 127K-example
 synthetic corpus for Pace's 7-class intent taxonomy. It runs in about 3–4 ms
-warm. On the earlier source-matched synthetic holdout it beat
-Qwen3-4B-Instruct, but that quality claim does **not** survive the fresh sealed
-benchmark below.
+warm. The earlier source-matched synthetic evaluation used different
+samples for v8 and Qwen3-4B-Instruct. The shared sealed benchmark below
+provides the direct comparison.
 
 This is a **posttrainllm-built specialist** — trained with the
 `train-extractor` command on a `ToolRouterModel` medium preset (10 layers,
@@ -66,14 +66,14 @@ real-user-like phrasing. See
 The rest of this section is historical source-matched holdout evidence. It is
 useful for reproducing the factory run, not for an official win claim.
 
-### Head-to-head vs Qwen3-4B-Instruct (4-bit)
+### Original scores on different samples
 
-| Metric | ToolRouterModel v8 | Qwen3-4B-Instruct | Delta |
-|---|---:|---:|---:|
-| Overall accuracy | **95.5%** | 84.75% | **+10.8 pp** |
-| Eval size | 14,995 | 997 (stratified sample) | — |
-| Latency p50 | **3.1 ms** | 240 ms | **77x faster** |
-| Params | 49.5M | 4B (4-bit) | — |
+| Metric | ToolRouterModel v8 | Qwen3-4B-Instruct |
+|---|---:|---:|
+| Overall accuracy | 95.5% | 84.75% |
+| Eval size | 14,995 | 997 (stratified sample) |
+| Latency p50 | 3.1 ms | 240 ms |
+| Params | 49.5M | 4B (4-bit) |
 
 The router checkpoint is 566 MB on disk; no pinned Qwen artifact-size
 measurement is committed, so no size-delta claim is made.
@@ -93,11 +93,10 @@ measurement is committed, so no size-delta claim is made.
 
 ### Historical holdout takeaways
 
-1. **+10.8 pp over Qwen3-4B on the source-matched holdout**: this was a
-   generator-distribution result, not a generalization result. Sealed V1 shows
-   the 4B generalist ahead by 36.5 points.
-2. **77x faster**: 3.1ms vs 240ms. The router runs in sub-4ms on CPU;
-   Qwen needs a full LLM forward pass.
+1. **Accuracy**. On the same 63 sealed V1 cases, Qwen got 59 correct and
+   v8 got 36, a 36.5 percentage point difference.
+2. **Latency**. The original timings were medians. The shared sealed
+   comparison reports warm means of 3.8 ms for v8 and 211 ms for Qwen.
 3. **Unknown detection did not generalize**: the old synthetic holdout
    measured 79.6% unknown accuracy, but sealed V1 measured 55.6% unknown
    recall versus Qwen's 77.8%. The historical result is not a production
