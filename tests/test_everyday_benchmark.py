@@ -446,6 +446,24 @@ def test_cli_writes_only_validated_no_model_artifacts():
         assert suite and task and instances and entry
 
 
+def test_sealed_router_archive_cites_public_aggregates():
+    attempts = load(ROOT / "docs/attempts.json")["attempts"]
+    item = next(x for x in attempts if x["id"] == "pace-intent-router-v8-sealed")
+    sources = list(dict.fromkeys([item["source"], *item["evidence_sources"]]))
+    assert sources[:2] == [
+        "specialists/pace-intent-router-v8/model_card.md",
+        "https://github.com/HeyPace/pace/pull/201",
+    ]
+    report = load(ROOT / sources[2])["official_sealed_v1"]
+    assert sources[3] == "evals/everyday-benchmark/pace-intent-sealed-v1.md"
+    assert sources[4] == report["receipt"]
+    scores = load(ROOT / sources[4])["aggregate"]
+    assert scores["exact_accuracy"] == report["overall_accuracy"]
+    assert scores["output_count"] == scores["instance_count"] * report["repetitions"]
+    assert f"{report['latency_mean_ms']:.1f} ms mean warm latency" in item["evidence"]
+    assert item["status"] == "rejected"
+
+
 def test_router_budget_download_matches_published_cohort():
     path = ROOT / "browser/public/examples/router-budget.py"
     example = runpy.run_path(str(path))
@@ -453,9 +471,12 @@ def test_router_budget_download_matches_published_cohort():
     rows = {row["entry_id"]: row for row in cohort["results"]}
     entries = ["pace-intent-router-v8", "qwen3-4b-instruct-2507-4bit"]
     assert len(example["ROUTERS"]) == len(entries)
-    for (_, correct, ms), entry in zip(example["ROUTERS"], entries):
+    for (_, correct, ms, _), entry in zip(example["ROUTERS"], entries):
         assert correct / example["CASES"] == rows[entry]["accuracy"]
-        assert ms == rows[entry]["resources"]["latency_warm_end_to_end_ms"]["value"]
+        reported = rows[entry]["resources"]["latency_warm_end_to_end_ms"]["value"]
+        assert round(ms, 1) == reported
+    report = load(ROOT / "specialists/pace-intent-router-v8/eval_report.json")
+    assert example["ROUTERS"][0][2] == report["official_sealed_v1"]["latency_mean_ms"]
 
     def check(*args):
         return subprocess.run(
@@ -466,8 +487,15 @@ def test_router_budget_download_matches_published_cohort():
     assert tight.returncode == 0
     assert "Misses accuracy." in tight.stdout and "Misses latency." in tight.stdout
     assert check().stdout.count("Passes both.") == 1
-    assert check("--accuracy", "55", "--ms", "211").stdout.count("Passes both.") == 2
-    assert "Passes both." not in check("--accuracy", "93.7").stdout
+    assert check("--accuracy", "55", "--ms", "212").stdout.count("Passes both.") == 2
+    assert "93.65079%), 211 ms. Misses accuracy." in check("--accuracy", "93.7").stdout
+    assert "Passes both." in check("--accuracy", "93.65").stdout
+    assert "Passes both." not in check("--accuracy", "57", "--ms", "3.8").stdout
+    assert "Passes both." in check("--accuracy", "57", "--ms", "3.803").stdout
+    assert "Misses latency." in check("--ms", "210.49").stdout
+    for budget in ("210.5", "211", "211.49"):
+        assert "Inconclusive" in check("--ms", budget).stdout
+    assert "Passes both." in check("--ms", "211.5").stdout
     assert check("--accuracy", "101").returncode == 2
     assert check("--ms", "nan").returncode == 2
 

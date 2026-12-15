@@ -154,7 +154,7 @@ multi-GPU, no cloud, no asterisk.
 | Largest browser-path model allocation             | **473M params** via Memory64 (Node; in-browser Memory64 remains ABI-limited)                                            | [`browser/src/pages/devlog.astro`](browser/src/pages/devlog.astro)                                   |
 | WebGPU vs WASM correctness                        | Paired Large run passed the frozen <5% final-loss-drift gate with zero runtime errors                                  | [`evals/verified-wins/webgpu-paired-result-v1.json`](evals/verified-wins/webgpu-paired-result-v1.json) |
 | First end-to-end Mac LoRA fine-tune               | **−32% held-out PPL**, 788 KB adapter                                                                                    | [`docs/archive/WHILE_YOU_SLEPT.md`](docs/archive/WHILE_YOU_SLEPT.md)                                 |
-| **Pace intent router, 49.5M from-scratch**        | **95.5% accuracy** vs Apple FM 76.5% (+19 pp) vs Qwen3-4B 84.75% (+10.8 pp), **3ms** vs 1597ms vs 240ms — source-matched synthetic holdout; sealed V1 scored 57.1% → production reject | [`specialists/pace-intent-router-v8/model_card.md`](specialists/pace-intent-router-v8/model_card.md) |
+| **Pace intent router, 49.5M from-scratch**        | **95.5%** (14,324/14,995) on the source-matched synthetic holdout fell to **57.1%** (36/63) on sealed synthetic V1. Rejected for production. Historical baselines used different samples, so we omit head-to-head deltas. | [`specialists/pace-intent-router-v8/model_card.md`](specialists/pace-intent-router-v8/model_card.md) |
 
 ---
 

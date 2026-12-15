@@ -21,9 +21,9 @@ tags:
 
 A 49.5M-parameter intent classifier trained from scratch on a 127K-example
 synthetic corpus for Pace's 7-class intent taxonomy. It runs in about 3–4 ms
-warm. On the earlier source-matched synthetic holdout it beat
-Qwen3-4B-Instruct, but that quality claim does **not** survive the fresh sealed
-benchmark below.
+warm. The earlier source-matched synthetic evaluation used different
+samples for v8 and Qwen3-4B-Instruct. The shared sealed benchmark below
+provides the direct comparison.
 
 This is a **posttrainllm-built specialist** — trained with the
 `train-extractor` command on a `ToolRouterModel` medium preset (10 layers,
@@ -61,19 +61,19 @@ Benchmark reverses the old ordering:
 Decision: **reject v8 as the production winner on this task**. It remains the
 latency floor, but the training generator did not cover enough fresh
 real-user-like phrasing. See
-[`evals/everyday-benchmark/pace-intent-sealed-v1.md`](../../evals/everyday-benchmark/pace-intent-sealed-v1.md).
+[`evals/everyday-benchmark/pace-intent-sealed-v1.md`](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/evals/everyday-benchmark/pace-intent-sealed-v1.md).
 
 The rest of this section is historical source-matched holdout evidence. It is
 useful for reproducing the factory run, not for an official win claim.
 
-### Head-to-head vs Qwen3-4B-Instruct (4-bit)
+### Original scores on different samples
 
-| Metric | ToolRouterModel v8 | Qwen3-4B-Instruct | Delta |
-|---|---:|---:|---:|
-| Overall accuracy | **95.5%** | 84.75% | **+10.8 pp** |
-| Eval size | 14,995 | 997 (stratified sample) | — |
-| Latency p50 | **3.1 ms** | 240 ms | **77x faster** |
-| Params | 49.5M | 4B (4-bit) | — |
+| Metric | ToolRouterModel v8 | Qwen3-4B-Instruct |
+|---|---:|---:|
+| Overall accuracy | 95.5% | 84.75% |
+| Eval size | 14,995 | 997 (stratified sample) |
+| Latency p50 | 3.1 ms | 240 ms |
+| Params | 49.5M | 4B (4-bit) |
 
 The router checkpoint is 566 MB on disk; no pinned Qwen artifact-size
 measurement is committed, so no size-delta claim is made.
@@ -93,11 +93,10 @@ measurement is committed, so no size-delta claim is made.
 
 ### Historical holdout takeaways
 
-1. **+10.8 pp over Qwen3-4B on the source-matched holdout**: this was a
-   generator-distribution result, not a generalization result. Sealed V1 shows
-   the 4B generalist ahead by 36.5 points.
-2. **77x faster**: 3.1ms vs 240ms. The router runs in sub-4ms on CPU;
-   Qwen needs a full LLM forward pass.
+1. **Accuracy**. On the same 63 sealed V1 cases, Qwen got 59 correct and
+   v8 got 36, a 36.5 percentage point difference.
+2. **Latency**. The original timings were medians. The shared sealed
+   comparison reports warm means of 3.8 ms for v8 and 211 ms for Qwen.
 3. **Unknown detection did not generalize**: the old synthetic holdout
    measured 79.6% unknown accuracy, but sealed V1 measured 55.6% unknown
    recall versus Qwen's 77.8%. The historical result is not a production
@@ -169,10 +168,10 @@ Do not use this model for response generation. It only classifies.
 
 The Pace intent classifier was originally rule-based (hand-written
 phrase lists). This model was trained to test whether a learned
-classifier could beat the rules. It can — 95.5% vs the rules' ~95% on
-the synthetic eval — and it also beats Apple Foundation Models (3B,
-in-process) on the same task: 95.5% vs 76.5% on a 200-example
-stratified sample. The model is most useful as:
+classifier could beat the rules. On the original synthetic evaluation,
+v8 scored 95.5% against roughly 95% for the rules. The historical baselines
+used different sample sizes. On the same 63 fresh sealed cases, Apple
+FoundationModels scored 92.1% and v8 scored 57.1%. The model is most useful as:
 
 1. A latency baseline for a small, local intent classifier.
 2. A study of synthetic-data generalization failures; sealed V1 rejected
@@ -180,13 +179,16 @@ stratified sample. The model is most useful as:
 3. A training pipeline validation (the corpus and pipeline are assets)
 4. A baseline for future on-device classifiers
 
-### Measured head-to-head (200 stratified examples, 1s delay)
+### Historical source-matched results
 
-| Model | Accuracy | Latency | Error rate |
-|---|---|---|---|
-| **TinyGPT v8 (49.5M)** | **95.5%** | **3.1ms p50** | 0% |
-| Qwen3-4B-Instruct (4-bit) | 84.75% | 240ms p50 | 0% |
-| Apple FM (3B, in-process) | 76.5% | 1597ms mean | 0.5% |
+| Model | Cases | Accuracy | Latency | Error rate |
+|---|---:|---|---|---|
+| **TinyGPT v8 (49.5M)** | 14,995 | **95.5%** | **3.1ms p50** | 0% |
+| Qwen3-4B-Instruct (4-bit) | 997 | 84.75% | 240ms p50 | 0% |
+| Apple FM (3B, in-process) | 200 | 76.5% | 1597ms mean | 0.5% |
+
+The [historical report](https://github.com/PostTrainLLM/posttrainllm/blob/d620bbfdda8e5a3594260e1952b17d0fd9460836/specialists/pace-intent-router-v8/eval_report.json) records a one-second delay
+between Apple FM calls. The table mixes median and mean timings.
 
 FM's main weakness: it conflates `research` with `pureKnowledge`
 (33.3% vs 93.4% — a 60pp gap) because it doesn't understand the
