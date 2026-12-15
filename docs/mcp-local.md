@@ -210,8 +210,10 @@ configuration. The connector uses public metadata and bounded header reads,
 keeps tokens out of the child environment, and omits raw verification receipts.
 
 Add `--native-gallery-sampling` with a trusted CLI that supports
-`sample --json-stdin` to enable `sample_gallery_model`. Pass a bundled model ID
-from `browse_gallery_catalog`, a prompt up to 512 UTF-8 bytes and optionally
+`sample --json-stdin` to enable `sample_gallery_model`. Choose a bundled `.bin` ID
+from `browse_gallery_catalog` with no remote URL and a declared size up to
+24,000,000 bytes. The catalog-only `flagship-huge` has no bundled weights.
+Pass the model ID, a prompt up to 512 UTF-8 bytes and optionally
 `max_tokens` from 1 to 64. The server reads the model from the cached public
 Git revision and gives the native sampler the prompt through a local socket.
 The reply includes the continuation, emitted token count and pinned model

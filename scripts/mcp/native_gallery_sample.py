@@ -20,7 +20,9 @@ TOOL = {
     "name": "sample_gallery_model",
     "description": (
         "Generate a short continuation locally with a bundled PostTrainLLM gallery model. "
-        "Use browse_gallery_catalog to find a model ID. The prompt enters the trusted native "
+        "Choose a bundled .bin entry with fileBytes up to 24000000 and no URL from "
+        "browse_gallery_catalog. The catalog-only flagship-huge is unavailable. "
+        "The prompt enters the trusted native "
         "sampler through standard input."
     ),
     "inputSchema": {

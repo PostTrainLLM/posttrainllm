@@ -2265,6 +2265,10 @@ def _seed_gallery_sample_fixture(root: Path) -> tuple[Path, str]:
                         "fileBytes": len(weights),
                     },
                     {
+                        "id": "flagship-huge",
+                        "file": "flagship-huge.tinygpt",
+                    },
+                    {
                         "id": "remote",
                         "file": "remote.bin",
                         "fileBytes": len(weights),
@@ -2336,6 +2340,7 @@ def _check_native_gallery_sample() -> None:
             known,
             {**known, "model_id": "../fixture"},
             {**known, "model_id": "remote"},
+            {**known, "model_id": "flagship-huge"},
             {**known, "max_tokens": 65},
             {**known, "prompt": "é" * 257},
             {**known, "path": "runs/private"},
@@ -2366,6 +2371,7 @@ def _check_native_gallery_sample() -> None:
             if t["name"] == "sample_gallery_model"
         ]
         assert len(exposed) == 1 and exposed[0]["annotations"]["readOnlyHint"] is True
+        assert "flagship-huge" in exposed[0]["description"]
         assert not result[1]["result"].get("isError"), result[1]["result"]
         success = result[1]["result"]["structuredContent"]
         assert success == {
