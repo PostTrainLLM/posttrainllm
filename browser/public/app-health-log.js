@@ -6,7 +6,7 @@
   var KEY =
       "ahk_pub_dbdf16dbbb0bf141edf166fb7a314d45760bb0cd061d3d8e0e30c70de1e620e6",
     ENV = "production",
-    URL = "https://ingest.sassmaker.com/v1/logs";
+    logEndpoint = "https://ingest.sassmaker.com/v1/logs";
   function id() {
     return crypto.randomUUID();
   }
@@ -36,15 +36,113 @@
       ],
     });
     if (document.visibilityState === "hidden" && navigator.sendBeacon) {
-      navigator.sendBeacon(URL, new Blob([body], { type: "text/plain" }));
+      navigator.sendBeacon(
+        logEndpoint,
+        new Blob([body], { type: "text/plain" }),
+      );
       return;
     }
-    fetch(URL, {
+    fetch(logEndpoint, {
       method: "POST",
       headers: { "content-type": "text/plain" },
       body: body,
       keepalive: true,
     }).catch(function () {});
+  }
+  // Give persistent identity time to commit before leaving this document.
+  // The timeout also bounds one fallback flush for older trackers.
+  function handoff(e, anchor, tracker) {
+    if (
+      !anchor ||
+      e.cancelable === false ||
+      e.button !== 0 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      e.defaultPrevented ||
+      anchor.hasAttribute("download") ||
+      anchor.hasAttribute("referrerpolicy") ||
+      anchor.relList?.contains("noreferrer") ||
+      (!anchor.target && document.querySelector("base[target]")) ||
+      (anchor.target && anchor.target.toLowerCase() !== "_self") ||
+      (!tracker.flushForNavigation && !tracker.flush)
+    )
+      return;
+    var destination = new URL(anchor.href, location.href);
+    if (
+      !["http:", "https:"].includes(destination.protocol) ||
+      destination.href.split("#")[0] === location.href.split("#")[0]
+    )
+      return;
+    e.preventDefault();
+    var navigated = false;
+    var timer = setTimeout(navigate, 200);
+    function navigate() {
+      if (navigated) return;
+      navigated = true;
+      clearTimeout(timer);
+      location.assign(destination.href);
+    }
+    async function submit() {
+      try {
+        if (await tracker.flushForNavigation?.()) return;
+      } catch (_) {
+        // A refused beacon can still be sent with the same batch ID.
+      }
+      if (!navigated) await tracker.flush?.();
+    }
+    submit().then(navigate, navigate);
+  }
+
+  // The generic click logger includes text. Keep answers and evidence URLs
+  // out of logs and emit only the first interaction of each kind per page.
+  var exercise = document.getElementById("pace-v8");
+  if (
+    exercise &&
+    location.origin === "https://posttrainllm.com" &&
+    document.documentElement.dataset.telemetry === "enabled" &&
+    !navigator.webdriver &&
+    navigator.doNotTrack !== "1" &&
+    !navigator.globalPrivacyControl &&
+    !/bot|crawler|spider|headless|lighthouse/i.test(navigator.userAgent) &&
+    !new URLSearchParams(location.search).has("qa")
+  ) {
+    var recorded = new Set();
+    function trackExercise(e) {
+      if (
+        !e.isTrusted ||
+        e.defaultPrevented ||
+        document.visibilityState !== "visible"
+      )
+        return;
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var name;
+      if (target.closest("details:not([open]) > summary")) {
+        name = "pace_router_first_choice";
+      } else if (target.closest("[data-pace-evidence] a[href]")) {
+        name = "pace_router_evidence_opened";
+      } else if (
+        target.closest('a[download][href="/examples/router-budget.py"]')
+      ) {
+        name = "pace_router_download_clicked";
+      } else return;
+      if (recorded.has(name) || !window.appHealth) return;
+      recorded.add(name);
+      try {
+        window.appHealth.track(name);
+        if (name === "pace_router_evidence_opened")
+          handoff(
+            e,
+            target.closest("[data-pace-evidence] a[href]"),
+            window.appHealth,
+          );
+      } catch (_) {
+        // Analytics must never change disclosure or navigation behavior.
+      }
+    }
+    exercise.addEventListener("click", trackExercise);
   }
   window.appHealthLog = send;
   document.addEventListener(
@@ -63,6 +161,7 @@
   document.addEventListener(
     "click",
     function (e) {
+      if (e.defaultPrevented) return;
       var t =
         e.target && e.target.closest ? e.target.closest("[data-log]") : null;
       var name = t && t.getAttribute("data-log");
@@ -75,54 +174,12 @@
         try {
           if (appHealth && typeof appHealth.track === "function") {
             appHealth.track(name);
-            var anchor = t.closest("a[href]");
-            var destination = anchor && new URL(anchor.href, location.href);
-            var sameTabNavigation =
-              anchor &&
-              e.button === 0 &&
-              !e.metaKey &&
-              !e.ctrlKey &&
-              !e.shiftKey &&
-              !e.altKey &&
-              !e.defaultPrevented &&
-              !anchor.hasAttribute("download") &&
-              (!anchor.target || anchor.target.toLowerCase() === "_self") &&
-              destination &&
-              destination.origin === location.origin;
-
-            if (sameTabNavigation && typeof appHealth.flush === "function") {
-              e.preventDefault();
-              var navigated = false;
-              var retry;
-              var timeout = setTimeout(navigate, 3000);
-              function navigate() {
-                if (navigated) return;
-                navigated = true;
-                clearTimeout(timeout);
-                clearTimeout(retry);
-                location.assign(destination.href);
-              }
-              function flushUntilDrained() {
-                try {
-                  Promise.resolve(appHealth.flush()).then(function () {
-                    var queued =
-                      typeof appHealth.diagnostics === "function"
-                        ? appHealth.diagnostics().queued
-                        : 0;
-                    if (queued === 0 || navigated) navigate();
-                    else retry = setTimeout(flushUntilDrained, 50);
-                  }, navigate);
-                } catch (_) {
-                  navigate();
-                }
-              }
-              flushUntilDrained();
-            }
+            handoff(e, t.closest("a[href]"), appHealth);
           }
         } catch (_) {}
       }
     },
-    true,
+    false,
   );
   window.addEventListener("error", function (e) {
     send("client.error", {

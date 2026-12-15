@@ -16,6 +16,30 @@ multi-turn agentic tool-calling gate** that Gemma-4-12b-qat scores
 83% and the stock 4B 75% on. The full writeup, methodology, and head-to-head table is
 [`docs/learn/tool-calling-frontier-parity.md`](docs/learn/tool-calling-frontier-parity.md).
 
+**[Would you ship the 95.5% router?](https://posttrainllm.com/evaluate-local-llm#pace-v8)**
+Pace v8 scored 95.5% on its source-matched holdout and 57.1% on 63 fresh
+synthetic cases. Which router meets a 90% accuracy target if you have 100 ms?
+
+Open [router-budget.py](browser/public/examples/router-budget.py), choose
+**Download raw file**, then run these commands from the download folder.
+The script uses Python 3 and the published scores. It runs offline without
+a model, extra packages or a repository checkout.
+
+```sh
+python3 router-budget.py --accuracy 90 --ms 100
+python3 router-budget.py --accuracy 90 --ms 250
+```
+
+At 100 ms, Pace misses the accuracy target and Qwen takes too long.
+At 250 ms, Qwen passes both requirements. Try your own limits or
+[inspect the sealed results](evals/everyday-benchmark/pace-intent-sealed-v1.md).
+
+To verify the saved report against its receipts from a checkout, run
+
+```sh
+python3 scripts/research/render_everyday_benchmark_report.py --check
+```
+
 **[Live browser playground →](https://posttrainllm.com)**
 · [All experiments](https://posttrainllm.com/experiments)
 · [Recipe lab](https://posttrainllm.com/recipes)
@@ -130,7 +154,7 @@ multi-GPU, no cloud, no asterisk.
 | Largest browser-path model allocation             | **473M params** via Memory64 (Node; in-browser Memory64 remains ABI-limited)                                            | [`browser/src/pages/devlog.astro`](browser/src/pages/devlog.astro)                                   |
 | WebGPU vs WASM correctness                        | Paired Large run passed the frozen <5% final-loss-drift gate with zero runtime errors                                  | [`evals/verified-wins/webgpu-paired-result-v1.json`](evals/verified-wins/webgpu-paired-result-v1.json) |
 | First end-to-end Mac LoRA fine-tune               | **−32% held-out PPL**, 788 KB adapter                                                                                    | [`docs/archive/WHILE_YOU_SLEPT.md`](docs/archive/WHILE_YOU_SLEPT.md)                                 |
-| **Pace intent router, 49.5M from-scratch**        | **95.5% accuracy** vs Apple FM 76.5% (+19 pp) vs Qwen3-4B 84.75% (+10.8 pp), **3ms** vs 1597ms vs 240ms — source-matched synthetic holdout; sealed V1 scored 57.1% → production reject | [`specialists/pace-intent-router-v8/model_card.md`](specialists/pace-intent-router-v8/model_card.md) |
+| **Pace intent router, 49.5M from-scratch**        | **95.5%** (14,324/14,995) on the source-matched synthetic holdout fell to **57.1%** (36/63) on sealed synthetic V1. Rejected for production. Historical baselines used different samples, so we omit head-to-head deltas. | [`specialists/pace-intent-router-v8/model_card.md`](specialists/pace-intent-router-v8/model_card.md) |
 
 ---
 

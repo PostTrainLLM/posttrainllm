@@ -7,6 +7,10 @@ It includes dataset checks, training commands, and a paired base/adapter
 evaluation. The browser lab's dimensions and parameter counts below are not
 memory estimates for a pretrained MLX model.
 
+Before choosing an adapter, [try the sealed evaluation exercise](https://posttrainllm.com/evaluate-local-llm#pace-v8).
+It shows why independently written test cases matter when training examples
+share a common template.
+
 Phase 3. LoRA adapts an already-trained, frozen base model by training small
 low-rank matrices inside selected linear layers.
 

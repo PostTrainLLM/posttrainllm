@@ -15,6 +15,7 @@ import TinyGPTModel
 // Artifact lifecycle sidecars are validated before base or adapter bytes load.
 //
 // Wire-up:
+//   GET  /v1/posttrainllm/status  — loopback readiness and generation attempt counts
 //   POST /v1/chat/completions     — chat-style requests (messages: [...])
 //   POST /v1/completions          — plain text completion (prompt: "...")
 //   GET  /v1/models               — list "posttrainllm" so clients can probe readiness
@@ -321,6 +322,10 @@ extension Serve {
         private let listenFd: Int32
         private let inferenceQueue: DispatchQueue
         private let toolMetricsQueue: DispatchQueue
+        // Attempts count once on dispatch, including malformed generation requests.
+        private let requestLock = NSLock()
+        private var openAIRequests = 0
+        private var ollamaRequests = 0
         private var running: Bool = true
 
         init(listenFd: Int32, host: String, port: UInt16,
@@ -747,15 +752,8 @@ extension Serve {
                 return
             }
 
-            // Health check / model listing.
-            if request.method == "GET" && request.path == "/v1/models" {
-                let payload: [String: Any] = [
-                    "object": "list",
-                    "data": [
-                        ["id": "posttrainllm", "object": "model", "owned_by": "posttrainllm"]
-                    ]
-                ]
-                respondJSON(clientFd: clientFd, status: 200, payload: payload)
+            if request.method == "GET" {
+                handleRead(request, clientFd: clientFd)
                 return
             }
 
@@ -765,10 +763,12 @@ extension Serve {
             }
 
             if request.method == "POST" && request.path == "/v1/chat/completions" {
+                requestLock.withLock { openAIRequests += 1 }
                 handleChatCompletions(clientFd: clientFd, body: request.body)
                 return
             }
             if request.method == "POST" && request.path == "/v1/completions" {
+                requestLock.withLock { openAIRequests += 1 }
                 handleCompletions(clientFd: clientFd, body: request.body)
                 return
             }
@@ -784,24 +784,17 @@ extension Serve {
             // configured with `provider: ollama` talk to posttrainllm directly.
             // NDJSON streaming (not SSE); shared generation core with the
             // OpenAI handlers above. See docs/integrations/continue_provider.md.
-            if request.method == "GET" && request.path == "/api/tags" {
-                handleOllamaTags(clientFd: clientFd)
-                return
-            }
-            if request.method == "GET" && request.path == "/api/version" {
-                respondJSON(clientFd: clientFd, status: 200,
-                             payload: ["version": "0.5.0-posttrainllm"])
-                return
-            }
             if request.method == "POST" && request.path == "/api/show" {
                 handleOllamaShow(clientFd: clientFd, body: request.body)
                 return
             }
             if request.method == "POST" && request.path == "/api/chat" {
+                requestLock.withLock { ollamaRequests += 1 }
                 handleOllamaChat(clientFd: clientFd, body: request.body)
                 return
             }
             if request.method == "POST" && request.path == "/api/generate" {
+                requestLock.withLock { ollamaRequests += 1 }
                 handleOllamaGenerate(clientFd: clientFd, body: request.body)
                 return
             }
@@ -2108,6 +2101,47 @@ extension Serve {
             head += "\r\n"
             writeAll(clientFd: clientFd, data: Data(head.utf8))
             writeAll(clientFd: clientFd, data: Data(bytes))
+        }
+
+        private func handleRead(_ request: HTTPRequest, clientFd: Int32) {
+            if request.path == "/v1/posttrainllm/status" {
+                guard host == "127.0.0.1",
+                      request.headers["host"] == "127.0.0.1:\(port)",
+                      request.headers["x-posttrainllm-status"] == "1",
+                      request.headers["origin"] == nil else {
+                    respond(clientFd: clientFd, status: 404, body: "not found")
+                    return
+                }
+                let counts = requestLock.withLock { (openAIRequests, ollamaRequests) }
+                respondJSON(clientFd: clientFd, status: 200, payload: [
+                    "service": "posttrainllm.serve.v1", "ready": true,
+                    "openai": counts.0, "ollama": counts.1
+                ])
+                return
+            }
+
+            // Health check / model listing.
+            if request.path == "/v1/models" {
+                let payload: [String: Any] = [
+                    "object": "list",
+                    "data": [
+                        ["id": "posttrainllm", "object": "model", "owned_by": "posttrainllm"]
+                    ]
+                ]
+                respondJSON(clientFd: clientFd, status: 200, payload: payload)
+                return
+            }
+
+            if request.path == "/api/tags" {
+                handleOllamaTags(clientFd: clientFd)
+                return
+            }
+            if request.path == "/api/version" {
+                respondJSON(clientFd: clientFd, status: 200,
+                             payload: ["version": "0.5.0-posttrainllm"])
+                return
+            }
+            respond(clientFd: clientFd, status: 404, body: "not found: GET \(request.path)")
         }
 
         private func respondJSON(clientFd: Int32, status: Int, payload: [String: Any]) {

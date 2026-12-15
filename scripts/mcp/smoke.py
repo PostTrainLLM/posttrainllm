@@ -2,6 +2,7 @@
 """Bounded end-to-end stdio protocol smoke for the local PostTrainLLM MCP."""
 
 import base64
+import hashlib
 import json
 import math
 import runpy
@@ -20,9 +21,8 @@ FACTORY_OPT_IN = "--local-factory-status"
 
 def _copy_server(server: Path) -> None:
     server.write_bytes(SERVER.read_bytes())
-    (server.parent / "checkpoint_header.py").write_bytes(
-        (SERVER.parent / "checkpoint_header.py").read_bytes()
-    )
+    for name in ("checkpoint_header.py", "benchmark_replay.py"):
+        (server.parent / name).write_bytes((SERVER.parent / name).read_bytes())
 
 
 def _modern_requests() -> list[dict[str, object]]:
@@ -121,7 +121,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 27
+DEFAULT_TOOL_COUNT = 28
 
 
 def _check_modern() -> None:
@@ -145,6 +145,7 @@ def _check_modern() -> None:
         "browse_studies",
         "browse_learning_artifacts",
         "browse_benchmarks",
+        "inspect_benchmark_replay",
         "browse_saved_evaluations",
         "browse_gallery_catalog",
         "inspect_playground_checkpoint",
@@ -577,6 +578,7 @@ def _check_evidence_snapshot() -> None:
 
         _check_dossiers(server, revision, meta)
         _check_benchmarks(server, revision, meta)
+        _check_benchmark_replay(server, revision, meta)
         _check_saved_evaluations(server, revision, meta)
         _check_gallery_catalog(server, revision, meta)
         _check_playground_checkpoint(server, revision, meta)
@@ -1178,6 +1180,75 @@ def _check_benchmarks(server: Path, revision: str, meta: object) -> None:
     assert f"/blob/{revision}/" in matrix["source"]
     assert matrix["source"].endswith("/chess-candidate-model-matrix-v1.json")
     assert all(result["isError"] for result in results[5:])
+
+
+def _check_benchmark_replay(server: Path, revision: str, meta: object) -> None:
+    chess = {"benchmark_id": "chess"}
+    chess_match = {**chess, "mode": "match"}
+    episode = {"benchmark_id": "game-2048", "mode": "episode", "entry_index": 3}
+    arena = {"benchmark_id": "arena"}
+    requests = [
+        chess,
+        {
+            **chess,
+            "mode": "puzzle",
+            "model_id": "codex-gpt-5.5-development",
+            "entry_index": 1,
+        },
+        {**chess_match, "entry_index": 0, "frame": 1},
+        {**chess_match, "entry_index": 1, "frame": 2},
+        episode,
+        {**episode, "frame": 80},
+        {**arena, "mode": "game", "entry_index": 1},
+        {**arena, "mode": "download"},
+        {**chess, "mode": "episode", "entry_index": 0},
+        {**episode, "frame": 81},
+        {**chess_match, "entry_index": 99},
+        {**chess, "entry_index": 0},
+        {**chess, "mode": "puzzle", "model_id": "custom-chess-slm", "entry_index": 0},
+        {**arena, "mode": "download", "path": "/tmp/private.json"},
+        {**episode, "frame": True},
+    ]
+    results = [
+        response["result"]
+        for response in _call_snapshot_tools(
+            server,
+            meta,
+            [("inspect_benchmark_replay", args) for args in requests],
+        )
+    ]
+    chess_catalog, puzzle, match, failed, first, final, game, download = (
+        result["structuredContent"] for result in results[:8]
+    )
+    assert len(chess_catalog["matches"]) == 4
+    assert len(chess_catalog["puzzle_models"]) == 3
+    assert puzzle["position_label"] == "Puzzle 2 / 20"
+    assert puzzle["replay"]["parsed_move"] == "g3g7"
+    assert puzzle["verdict"] == "exact"
+    assert match["position_label"] == "Ply 2 / 14"
+    assert match["replay"]["policy_id"] == "qwen3.5-9b-mlx-4bit"
+    assert match["replay"]["parsed_move"] == "b8c6"
+    assert match["replay"]["pre_fen"] != match["replay"]["post_fen"]
+    assert failed["verdict"] == "forfeit" and failed["replay"]["failure"]
+    assert first["episode"]["seed"] == 2048000000 and first["score"] == 0
+    assert final["status"] == "rejected-current-character-form"
+    assert final["replay"] is None and final["verdict"] == "complete"
+    assert final["move_count"] == 80 and final["score"] == 592
+    assert final["board"] == [2, 4, 2, 4, 4, 2, 8, 16, 16, 32, 2, 64, 2, 16, 4, 2]
+    assert game["status"] == "candidate-only-not-a-public-rating"
+    assert game["game"]["game_id"] == "character-2048"
+    assert game["game"]["result"]["rating_name"] == "Paired score"
+    raw = (
+        ROOT / "browser/src/data/benchmarks/game-arena-candidate-v1.json"
+    ).read_bytes()
+    artifact = download["download"]
+    assert artifact["filename"] == "character-game-arena-candidate-v1.json"
+    assert artifact["bytes"] == len(raw)
+    assert artifact["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert f"/{revision}/browser/src/data/" in artifact["url"]
+    assert results[7]["content"][1]["type"] == "resource_link"
+    assert results[7]["content"][1]["uri"] == artifact["url"]
+    assert all(result["isError"] for result in results[8:])
 
 
 def _check_gallery_leaderboard(server: Path, revision: str, meta: object) -> None:
