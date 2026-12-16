@@ -1,24 +1,51 @@
 ---
-description: Compare logits distillation with response imitation, inspect local CLI prerequisites, and measure student quality, regressions, and costs fairly.
+description: Learn how to distill an LLM with checked teacher examples and LoRA. Compare Qwen3-4B on file tasks and unfamiliar tools, then verify the score change.
 ---
 
-# LLM distillation: methods, commands, and fair comparisons
+# LLM distillation: how to train and test a student model
 
-LLM distillation trains a student model using a teacher's predictions or
-generated answers. It can help a smaller model learn a narrow task, but the
-gain depends on the teacher, data, student capacity, and evaluation. A lower
-training loss does not establish better task accuracy or cheaper inference.
+LLM distillation teaches a student model to imitate a teacher’s predictions
+or answers. To distill an LLM for a specific job, collect teacher examples,
+check each result, fine-tune the student, then compare it with the original
+model on both the target job and unfamiliar tasks.
 
-This guide separates two methods, explains the local `posttrainllm distill`
-command, and gives a comparison checklist. For a recorded outcome, inspect
-the [file-ops specialist report card](https://posttrainllm.com/report-cards/qwen3-4b-file-ops-distilled).
-That is a response-imitation example with a breadth regression, not a measured
-comparison of the logits loss below.
+## Worked example: should a file specialist replace the planner?
 
-For a separate test of generalization, [compare two intent routers on fresh
-phrasing](https://posttrainllm.com/evaluate-local-llm#pace-v8). The specialist
-was trained from scratch. Its two scores illustrate how the choice of test
-data can change a deployment decision.
+1. **Collect and check.** DeepSeek-V4-pro attempted 100 file-operation tasks.
+   A checker accepted 99 sequences of tool calls and results.
+2. **Train.** The training script formatted the accepted sequences using
+   Qwen3-4B’s chat template. Four epochs of LoRA fine-tuning taught the
+   student to imitate the responses without the teacher’s token probabilities.
+3. **Test both skills.** Compare file operations with 52 separate trading,
+   vehicle and travel tasks. The last column shows the change from the
+   original model in percentage points.
+
+| Qwen3-4B | File tasks | Other tasks |
+|---|---:|---:|
+| Original | 58% | Baseline |
+| File specialist | 100% | −17.3 points |
+| Multi-backend variant | 100% | −28.8 points |
+
+Only the relative regressions are established for the other tasks. The best
+achievable score is unknown. The [June 2026 comparison](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/docs/learn/tool-calling-frontier-parity.md#L354-L364)
+reports 52 cases for all three models. Raw predictions for the multi-backend
+variant are missing.
+
+**Use the [specialist](https://posttrainllm.com/report-cards/qwen3-4b-file-ops-distilled)
+only for file operations.** Its perfect score covered just 12 hard file
+tasks. [Check the drop with Python, no GPU required](#retained-example-a-file-ops-gain-with-a-breadth-cost).
+
+**Reject the [multi-backend variant](https://posttrainllm.com/artifacts/qwen3-4b-multibackend-distilled).**
+Training on reference calls from more domains left it further behind.
+In one
+[recorded example](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/docs/learn/tool-calling-frontier-parity.md#L354-L371),
+a distance calculation needed two ZIP codes. The training example supplied
+both values before the model saw either lookup result.
+
+For your own run, keep the lookup, its returned value and the next call in
+order. Reserve examples from both groups before training. If the student must
+replace the original model everywhere, require it to preserve performance on
+unfamiliar tasks too. A file-only test would have accepted both variants.
 
 ## Choose the method from the teacher access you have
 
@@ -234,15 +261,34 @@ missing evidence rather than an expected number:
 
 ## Retained example: a file-ops gain with a breadth cost
 
-The [file-ops report card](https://posttrainllm.com/report-cards/qwen3-4b-file-ops-distilled) and
-[retained evaluation report](https://github.com/PostTrainLLM/posttrainllm/blob/main/specialists/qwen3-4b-file-ops-distilled/eval_report.json)
-preserve historical results from June 2026, not a fresh evaluation. They
-record a Qwen3-4B specialist adapted from the same 4B base using accepted
-trajectories. The 12-task hard gate is recorded as **58% to 100%**. The
-52-task out-of-domain breadth comparison falls from **59.6% to 42.3%**;
-its frontier ceiling was not validated, so this is a relative regression
-signal, not a frontier-capability grade. The retained verdict is routed
-file-ops use only, not general planning.
+These June 2026 scores come from the [training notes](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/docs/learn/tool-calling-frontier-parity.md#L222-L248)
+and [breadth comparison](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/docs/learn/tool-calling-frontier-parity.md#L327-L371).
+The [artifact ledger](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/docs/factory/public-artifacts.md#L289-L309)
+rounds the rejected variant’s 30.8% to 31% and has no package evaluation
+report for it. The table above uses the more precise figure from the notes,
+so the change from 59.6% is −28.8 percentage points.
+
+You can check the file specialist’s regression without a model or GPU.
+From the [repository](https://github.com/PostTrainLLM/posttrainllm) root,
+read the [retained scores](https://github.com/PostTrainLLM/posttrainllm/blob/922aa848de7a6ab4dc8769a08048c0e6fe32402e/specialists/qwen3-4b-file-ops-distilled/eval_report.json)
+with Python 3.
+
+```bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+root = Path("specialists/qwen3-4b-file-ops-distilled")
+report = json.loads((root / "eval_report.json").read_text())
+row = next(r for r in report["scores"] if r["suite"] == "out_of_domain_breadth")
+delta = row["distilled_4b"] - row["stock_4b"]
+print(f"{row['n']} tasks, {delta * 100:+.1f} percentage points")
+PY
+```
+
+Expected output is `52 tasks, -17.3 percentage points`. This checks the
+arithmetic on published scores. It does not rerun the tasks. The original model and
+file specialist used the same prompt for those 52 cases.
 
 Read the [dated method and failure analysis](../learn/tool-calling-frontier-parity.md)
 for trajectory filtering, chat-template formatting, and stop-signal handling.
@@ -256,3 +302,7 @@ Next: [inspect the specialist recipe](https://posttrainllm.com/recipes/distillat
 [read the report card and its caveats](https://posttrainllm.com/report-cards/qwen3-4b-file-ops-distilled).
 Use the checklist above to identify what an existing result does and does
 not demonstrate before starting a new experiment.
+
+For a separate test of generalization, [compare two intent routers on fresh
+phrasing](https://posttrainllm.com/evaluate-local-llm#pace-v8). That specialist
+was trained from scratch.
