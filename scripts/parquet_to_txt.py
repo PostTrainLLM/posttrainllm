@@ -31,11 +31,21 @@ Examples:
         ~/.cache/posttrainllm/datasets/HuggingFaceFW/fineweb-edu/data/CC-MAIN-2013-20/ \
         /tmp/fineweb-edu.txt --max-rows 200000
 
-    # UltraFeedback → DPO JSONL (preserves prompt/chosen/rejected fields)
-    parquet_to_txt.py \
-        ~/.cache/posttrainllm/datasets/HuggingFaceH4/ultrafeedback_binarized/data/ \
-        ~/.cache/posttrainllm/datasets/ultrafeedback.jsonl --jsonl
+    # UltraFeedback DPO training only. Run from the repo root with a local
+    # snapshot of revision 3949bf5f8c17c394422ccfab0c31ea9c20bdeb85.
+    # The full data directory also contains test, SFT and generation splits.
+    (
+      set -eu
+      data="$HOME/.cache/posttrainllm/datasets/HuggingFaceH4/ultrafeedback_binarized/data"
+      shard="$data/train_prefs-00000-of-00001.parquet"
+      test -f "$shard" || { echo "Missing training shard: $shard" >&2; exit 1; }
+      out=$(mktemp -d "${TMPDIR:-/tmp}/ultrafeedback.XXXXXXXX")
+      python3 scripts/parquet_to_txt.py "$shard" "$out/train_prefs.jsonl" --jsonl
+      test -s "$out/train_prefs.jsonl"
+      echo "$out/train_prefs.jsonl"
+    )
 """
+
 import argparse
 import json
 import sys
@@ -61,12 +71,17 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("input", type=Path, help="parquet file or dir of parquets")
     p.add_argument("output", type=Path, help="output .txt or .jsonl")
-    p.add_argument("--field", default="text",
-                   help='text column to extract (default: "text"; falls back to content/instruction)')
-    p.add_argument("--jsonl", action="store_true",
-                   help="emit one JSON record per line instead of plain text")
-    p.add_argument("--max-rows", type=int, default=None,
-                   help="cap total rows written")
+    p.add_argument(
+        "--field",
+        default="text",
+        help='text column to extract (default: "text"; falls back to content/instruction)',
+    )
+    p.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="emit one JSON record per line instead of plain text",
+    )
+    p.add_argument("--max-rows", type=int, default=None, help="cap total rows written")
     args = p.parse_args()
 
     shards = find_parquets(args.input)
@@ -89,11 +104,18 @@ def main() -> None:
             cols = table.column_names
             # Pick the field. Use the user's --field if present; else fall
             # back. Fallback order matches the most common HF dataset shapes.
-            field = (args.field if args.field in cols else
-                     next((c for c in ("text", "content", "instruction") if c in cols), None))
+            field = (
+                args.field
+                if args.field in cols
+                else next(
+                    (c for c in ("text", "content", "instruction") if c in cols), None
+                )
+            )
 
-            print(f"  {shard.name}: {table.num_rows} rows, columns={cols}, picking '{field}'",
-                  file=sys.stderr)
+            print(
+                f"  {shard.name}: {table.num_rows} rows, columns={cols}, picking '{field}'",
+                file=sys.stderr,
+            )
 
             if args.jsonl:
                 # Whole-row JSONL — preserve every column. Use Arrow's
@@ -111,8 +133,10 @@ def main() -> None:
             else:
                 # Plain text — one column, blank-line separator. Skip empty rows.
                 if field is None:
-                    print(f"  ! no text-ish column in {shard.name}; skipping",
-                          file=sys.stderr)
+                    print(
+                        f"  ! no text-ish column in {shard.name}; skipping",
+                        file=sys.stderr,
+                    )
                     continue
                 col = table.column(field).to_pylist()
                 for v in col:
@@ -130,8 +154,11 @@ def main() -> None:
                 break
 
     size = args.output.stat().st_size
-    print(f"wrote {total} rows ({size:,} bytes) to {args.output}"
-          + (f"; skipped {skipped} empty" if skipped else ""), file=sys.stderr)
+    print(
+        f"wrote {total} rows ({size:,} bytes) to {args.output}"
+        + (f"; skipped {skipped} empty" if skipped else ""),
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":
