@@ -31,10 +31,19 @@ Examples:
         ~/.cache/posttrainllm/datasets/HuggingFaceFW/fineweb-edu/data/CC-MAIN-2013-20/ \
         /tmp/fineweb-edu.txt --max-rows 200000
 
-    # UltraFeedback → DPO JSONL (preserves prompt/chosen/rejected fields)
-    parquet_to_txt.py \
-        ~/.cache/posttrainllm/datasets/HuggingFaceH4/ultrafeedback_binarized/data/ \
-        ~/.cache/posttrainllm/datasets/ultrafeedback.jsonl --jsonl
+    # UltraFeedback DPO training only. Run from the repo root with a local
+    # snapshot of revision 3949bf5f8c17c394422ccfab0c31ea9c20bdeb85.
+    # The full data directory also contains test, SFT and generation splits.
+    (
+      set -eu
+      data="$HOME/.cache/posttrainllm/datasets/HuggingFaceH4/ultrafeedback_binarized/data"
+      shard="$data/train_prefs-00000-of-00001.parquet"
+      test -f "$shard" || { echo "Missing training shard: $shard" >&2; exit 1; }
+      out=$(mktemp -d "${TMPDIR:-/tmp}/ultrafeedback.XXXXXXXX")
+      python3 scripts/parquet_to_txt.py "$shard" "$out/train_prefs.jsonl" --jsonl
+      test -s "$out/train_prefs.jsonl"
+      echo "$out/train_prefs.jsonl"
+    )
 """
 import argparse
 import json
