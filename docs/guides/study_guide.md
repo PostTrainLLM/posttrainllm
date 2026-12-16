@@ -140,7 +140,7 @@ l_new = α · l_old + Σ exp(s_jj − m_new)
 
 After the loop, divide `O /= l` and write out.
 
-The backward kernel (the FA2 recomputation design — see `docs/performance/fa2_backward_notes.md`; the currently shipped attention gradients are the non-fused `attn_dscores`/`attn_dvalue` in `webgpu/train.wgsl`) does the FA2 trick that's the actual reason to bother. The forward saves `L = m_final + log(l_final)` per Q row — one float per row, not a full matrix. The backward reconstructs `P[i,j] = exp(s[i,j] − L[i])` from raw `Q` and `K` instead of reading a cached attention matrix that no longer exists. Recomputing scores is cheap on a GPU; reading 67 MB from global memory is not.
+In `webgpu/train.wgsl`, `attn_dscores_fa2` and `attn_dv_fa2` use the saved value `L`. Without it, `webgpu/ops.ts` selects `attn_dscores` and `attn_dv`. The forward saves `L = m_final + log(l_final)` per Q row — one float per row, not a full matrix. The backward reconstructs `P[i,j] = exp(s[i,j] − L[i])` from raw `Q` and `K` instead of reading a cached attention matrix that no longer exists. Recomputing scores is cheap on a GPU; reading 67 MB from global memory is not.
 
 The shipping forward also dropped its previous "compatibility second pass" that re-walked K to write the attention matrix for the old backward — once the FA2 backward shipped, nothing needed the materialised attention any more. That was the real memory win.
 
@@ -150,15 +150,13 @@ The shipping forward also dropped its previous "compatibility second pass" that 
 
 ## 8. The blocked-4×4 matmul kernel
 
-`webgpu/matmul_blocked.wgsl` is the workhorse. It stacks two well-known wins. First, workgroup-shared tiling: a 16×16 workgroup cooperatively loads a 64×16 slice of A and a 16×64 slice of B into shared memory (`var<workgroup>`), then every multiply-accumulate for the 64×64 output tile reads from shared instead of global. Second, thread blocking: each thread computes a 4×4 sub-block of output, held entirely in registers. The K dimension is walked in tiles of 16; per K-tile the workgroup cooperatively fills shared memory once and reuses it across the whole tile.
+`webgpu/matmul_blocked.wgsl` is the workhorse. It stacks two well-known wins. First, workgroup-shared tiling: a 16×16 workgroup cooperatively loads a 64×16 slice of A and a 16×64 slice of B into shared memory (`var<workgroup>`), then every multiply-accumulate for the 64×64 output tile reads from shared instead of global. Second, thread blocking: each thread computes a 4×4 sub-block of output using 16 private accumulators. The K dimension is walked in tiles of 16; per K-tile the workgroup cooperatively fills shared memory once and reuses it across the whole tile.
 
-The reason this is fast comes down to arithmetic intensity. Without thread blocking, each shared-memory load drives one multiply-add — the kernel is memory-bound on shared bandwidth. With a 4×4 output block per thread, each loaded `A` element is reused across 4 columns and each loaded `B` element across 4 rows — every shared-memory read drives ~16 multiply-adds. That ratio crosses the threshold where the kernel is *compute-bound* on Apple's GPU FP32 units instead of bandwidth-bound on shared memory.
+At each inner K step, one invocation reads four A values and four B values from the shared tiles. Each value participates in four products. Together those eight scalar reads supply 16 multiply-adds, one for each entry of the 4×4 output block.
 
-Why not 8×8? On paper, 64 MAC operations per shared load. In practice it lost at every measured size (0.91× at 1024³, 0.88× at 2048³). The accumulator is 64 floats per thread; combined with the loop-state and address-computation registers, the per-thread register budget overflowed Apple's GPU's physical registers and spilled to (much slower) device-local memory. 4×4 keeps the accumulator at 16 floats — comfortably below the register cliff.
+Why not 8×8? Sixteen scalar reads supply 64 multiply-adds, but the invocation needs 64 accumulators instead of 16. In the original measurements the larger block lost at every measured size (0.91× at 1024³, 0.88× at 2048³). Register pressure and spilling can offset the extra reuse. The best block size depends on the compiler and hardware.
 
-There's a real lesson here for anyone tuning GPU kernels: occupancy and register pressure are coupled, and the "more arithmetic per load" knob has a sharp ceiling on consumer GPUs. The best block size is the largest one that fits.
-
-**Reference**: `webgpu/matmul_blocked.wgsl`; the unused `webgpu/matmul_blocked8.wgsl` (kept as a counterexample); Goto & van de Geijn 2008.
+**Reference**: `webgpu/matmul_blocked.wgsl` and `webgpu/matmul_blocked8.wgsl` in the [benchmark sweep](../learn/webgpu-execution-model.md#trace-one-output-address), and Goto & van de Geijn 2008.
 
 ---
 

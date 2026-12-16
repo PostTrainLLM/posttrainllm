@@ -1916,8 +1916,14 @@ const pageStyle = `
       .copy-output[hidden] { display: none; }
 
       /* Benchmark + local sections */
+      /* Keep the linked exercise clear of the fixed site header. */
+      #bench { scroll-margin-top: min(15rem, 55vh); }
+      @media (max-width: 640px) {
+        #bench { scroll-margin-top: min(23rem, 55vh); }
+      }
       #benchOut {
         margin-top: 10px;
+        white-space: pre-line;
         font: 12.5px/1.5 var(--font-mono);
         color: var(--muted);
       }
