@@ -45,6 +45,7 @@ Examples:
       echo "$out/train_prefs.jsonl"
     )
 """
+
 import argparse
 import json
 import sys
@@ -70,12 +71,17 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("input", type=Path, help="parquet file or dir of parquets")
     p.add_argument("output", type=Path, help="output .txt or .jsonl")
-    p.add_argument("--field", default="text",
-                   help='text column to extract (default: "text"; falls back to content/instruction)')
-    p.add_argument("--jsonl", action="store_true",
-                   help="emit one JSON record per line instead of plain text")
-    p.add_argument("--max-rows", type=int, default=None,
-                   help="cap total rows written")
+    p.add_argument(
+        "--field",
+        default="text",
+        help='text column to extract (default: "text"; falls back to content/instruction)',
+    )
+    p.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="emit one JSON record per line instead of plain text",
+    )
+    p.add_argument("--max-rows", type=int, default=None, help="cap total rows written")
     args = p.parse_args()
 
     shards = find_parquets(args.input)
@@ -98,11 +104,18 @@ def main() -> None:
             cols = table.column_names
             # Pick the field. Use the user's --field if present; else fall
             # back. Fallback order matches the most common HF dataset shapes.
-            field = (args.field if args.field in cols else
-                     next((c for c in ("text", "content", "instruction") if c in cols), None))
+            field = (
+                args.field
+                if args.field in cols
+                else next(
+                    (c for c in ("text", "content", "instruction") if c in cols), None
+                )
+            )
 
-            print(f"  {shard.name}: {table.num_rows} rows, columns={cols}, picking '{field}'",
-                  file=sys.stderr)
+            print(
+                f"  {shard.name}: {table.num_rows} rows, columns={cols}, picking '{field}'",
+                file=sys.stderr,
+            )
 
             if args.jsonl:
                 # Whole-row JSONL — preserve every column. Use Arrow's
@@ -120,8 +133,10 @@ def main() -> None:
             else:
                 # Plain text — one column, blank-line separator. Skip empty rows.
                 if field is None:
-                    print(f"  ! no text-ish column in {shard.name}; skipping",
-                          file=sys.stderr)
+                    print(
+                        f"  ! no text-ish column in {shard.name}; skipping",
+                        file=sys.stderr,
+                    )
                     continue
                 col = table.column(field).to_pylist()
                 for v in col:
@@ -139,8 +154,11 @@ def main() -> None:
                 break
 
     size = args.output.stat().st_size
-    print(f"wrote {total} rows ({size:,} bytes) to {args.output}"
-          + (f"; skipped {skipped} empty" if skipped else ""), file=sys.stderr)
+    print(
+        f"wrote {total} rows ({size:,} bytes) to {args.output}"
+        + (f"; skipped {skipped} empty" if skipped else ""),
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":
