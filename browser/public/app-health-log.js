@@ -97,7 +97,11 @@
 
   // The generic click logger includes text. Keep answers and evidence URLs
   // out of logs and emit only the first interaction of each kind per page.
-  var exercise = document.getElementById("pace-v8");
+  var modelCheck = document.getElementById("model-check");
+  var exercise = modelCheck || document.getElementById("pace-v8");
+  var evidenceSelector = modelCheck
+    ? "a[data-model-evidence][href]"
+    : "[data-pace-evidence] a[href]";
   if (
     exercise &&
     location.origin === "https://posttrainllm.com" &&
@@ -120,10 +124,15 @@
       if (!target || !target.closest) return;
       var name;
       if (target.closest("details:not([open]) > summary")) {
-        name = "pace_router_first_choice";
-      } else if (target.closest("[data-pace-evidence] a[href]")) {
-        name = "pace_router_evidence_opened";
+        name = modelCheck
+          ? "model_decision_first_choice"
+          : "pace_router_first_choice";
+      } else if (target.closest(evidenceSelector)) {
+        name = modelCheck
+          ? "model_decision_evidence_opened"
+          : "pace_router_evidence_opened";
       } else if (
+        !modelCheck &&
         target.closest('a[download][href="/examples/router-budget.py"]')
       ) {
         name = "pace_router_download_clicked";
@@ -132,12 +141,11 @@
       recorded.add(name);
       try {
         window.appHealth.track(name);
-        if (name === "pace_router_evidence_opened")
-          handoff(
-            e,
-            target.closest("[data-pace-evidence] a[href]"),
-            window.appHealth,
-          );
+        if (
+          name === "pace_router_evidence_opened" ||
+          name === "model_decision_evidence_opened"
+        )
+          handoff(e, target.closest(evidenceSelector), window.appHealth);
       } catch (_) {
         // Analytics must never change disclosure or navigation behavior.
       }

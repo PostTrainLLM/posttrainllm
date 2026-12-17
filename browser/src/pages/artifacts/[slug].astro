@@ -47,6 +47,30 @@ const layoutProps = {
       <ul class="tags" aria-label="Tags">
         {artifact.tags.map((tag) => <li>{tag}</li>)}
       </ul>
+      {
+        artifact.decision && (
+          <div id="model-check" class="decision">
+            <h2>{artifact.decision.question}</h2>
+            <p>Choose an answer to see the reasoning.</p>
+            {artifact.decision.choices.map(([option, feedback]) => (
+              <details name="decision">
+                <summary>{option}</summary>
+                <p>{feedback}</p>
+              </details>
+            ))}
+            <a data-model-evidence href={artifact.decision.href}>
+              {artifact.decision.label} →
+            </a>
+          </div>
+        )
+      }
+      {
+        artifact.slug === "pace-intent-router-v8" && (
+          <a class="pace-check" href="/evaluate-local-llm#pace-v8">
+            Try the routing decision in your browser →
+          </a>
+        )
+      }
     </header>
 
     <section aria-labelledby="metrics">
@@ -294,6 +318,46 @@ const layoutProps = {
     border-radius: 999px;
     padding: 3px 10px;
   }
+  .decision {
+    margin-top: var(--s-6);
+    padding: var(--s-5);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--sunken);
+  }
+  .artifact-detail .decision h2 {
+    font-size: var(--step-1);
+    border: 0;
+    padding: 0;
+    margin-bottom: var(--s-2);
+    line-height: 1.35;
+  }
+  .decision p {
+    color: var(--fg-soft);
+    margin: 0 0 var(--s-3);
+    line-height: 1.55;
+  }
+  .decision details {
+    border-bottom: 1px solid var(--line);
+  }
+  .decision summary {
+    padding: 12px 0;
+    cursor: pointer;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .decision summary::marker,
+  .decision summary:hover,
+  .decision details[open] summary {
+    color: var(--brand);
+  }
+  .decision a,
+  .pace-check {
+    display: inline-block;
+    margin-top: var(--s-4);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
   .artifact-detail section {
     margin-top: var(--s-8);
   }
@@ -310,7 +374,7 @@ const layoutProps = {
   }
   .metric-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     gap: var(--s-5);
   }
   .metric-key {

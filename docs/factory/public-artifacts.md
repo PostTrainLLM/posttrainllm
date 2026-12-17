@@ -298,15 +298,14 @@ Recorded evidence:
 |---|---:|---:|---|
 | Stock Qwen3-4B | 58% | 59.6% | baseline |
 | File-ops distillation | 100% | 42.3% | route only |
-| Multibackend distillation | 100% | 31% | reject |
-| Teacher-free ReST | 100% | 65% | research-only routed ship |
+| Multibackend distillation | 100% | 30.8% | reject |
 
-This is a negative-transfer case study. The additional multibackend teacher
-data did not broaden the model; breadth fell another 11.3 points below the
-already narrow file-ops distillation and 28.6 points below stock. The historical
-result is exact in the attempt ledger, but raw predictions and a package-level
-`eval_report.json` were not committed. Preserve the weights as failed evidence;
-do not promote them.
+The [original comparison](https://github.com/PostTrainLLM/posttrainllm/blob/8e4c87db5c83e10f32a8c239a5a4bcdd59f14219/docs/learn/tool-calling-frontier-parity.md#L354-L364)
+reports 30.8% across 52 out-of-domain tasks, rounded to 31% in the attempt
+ledger. That puts the candidate 11.5 percentage points behind the file
+specialist and 28.8 behind stock. The separate ReST requalification used
+45 out-of-domain tasks. Raw predictions and a package-level
+`eval_report.json` for the multibackend model are missing.
 
 ### `vibethinker-3b-mlx`
 

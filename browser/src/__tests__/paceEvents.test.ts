@@ -7,10 +7,11 @@ const script = await readFile(
   "utf8",
 );
 const choice = "details:not([open]) > summary";
+const modelEvidence = "a[data-model-evidence][href]";
 const evidence = "[data-pace-evidence] a[href]";
 const download = 'a[download][href="/examples/router-budget.py"]';
 
-function exercise(overrides: Record<string, unknown> = {}) {
+function exercise(overrides: Record<string, unknown> = {}, rootId = "pace-v8") {
   const track = vi.fn();
   const fetch = vi.fn();
   const listeners: Record<string, (event: unknown) => void> = {};
@@ -35,7 +36,7 @@ function exercise(overrides: Record<string, unknown> = {}) {
     document: {
       visibilityState: traffic.visibilityState,
       documentElement: { dataset: traffic },
-      getElementById: (id: string) => id === "pace-v8" && root,
+      getElementById: (id: string) => id === rootId && root,
       addEventListener: vi.fn(),
     },
     fetch,
@@ -50,6 +51,25 @@ function exercise(overrides: Record<string, unknown> = {}) {
   }
   return { click, track, fetch };
 }
+
+describe("Model decisions", () => {
+  it("records at most two actions without sending answers or a log request", () => {
+    const { click, fetch, track } = exercise({}, "model-check");
+    click(download);
+    click(choice, { isTrusted: false });
+    click(modelEvidence, { defaultPrevented: true });
+    expect(track).not.toHaveBeenCalled();
+    for (let i = 0; i < 20; i++) {
+      click(choice);
+      click(modelEvidence);
+    }
+    expect(track.mock.calls).toEqual([
+      ["model_decision_first_choice"],
+      ["model_decision_evidence_opened"],
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
 
 describe("Pace exercise analytics", () => {
   it("makes at most three name-only tracker calls and no separate log request", () => {
@@ -81,11 +101,14 @@ describe("Pace exercise analytics", () => {
     { doNotTrack: "1" },
     { globalPrivacyControl: true },
   ])("excludes %o", (settings) => {
-    const { click, track } = exercise(settings);
-    click(choice);
-    click(evidence);
-    click(download);
-    expect(track).not.toHaveBeenCalled();
+    for (const rootId of ["pace-v8", "model-check"]) {
+      const { click, track } = exercise(settings, rootId);
+      click(modelEvidence);
+      click(choice);
+      click(evidence);
+      click(download);
+      expect(track).not.toHaveBeenCalled();
+    }
   });
 
   it("ignores synthetic and canceled clicks and tolerates tracker failure", () => {
