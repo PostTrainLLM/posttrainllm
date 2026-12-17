@@ -67,6 +67,12 @@ export type ArtifactEntry = {
   lede: string;
   kind: string;
   modelRepoId?: string;
+  decision?: {
+    question: string;
+    choices: [string, string][];
+    label: string;
+    href: string;
+  };
   tags: string[];
   metrics: ArtifactMetric[];
   comparisons: ArtifactComparison[];
@@ -808,6 +814,22 @@ export const artifacts: ArtifactEntry[] = [
     date: "2026-06-19",
     kind: "Specialist package",
     modelRepoId: "posttrainllm/qwen3-4b-file-ops-distilled",
+    decision: {
+      question:
+        "A request mixes file edits and travel bookings. Which steps would you give this model?",
+      choices: [
+        [
+          "Only the file edits",
+          "Yes. It passed 12 of 12 hard file tasks. Keep bookings with the original planner.",
+        ],
+        [
+          "The whole request",
+          "The perfect score only covered file tasks. Across 52 other tasks, accuracy fell from 59.6% to 42.3%.",
+        ],
+      ],
+      label: "Check the scores with Python, no GPU needed",
+      href: "/docs/techniques/distillation/#retained-example-a-file-ops-gain-with-a-breadth-cost",
+    },
     tags: ["agentic", "distillation", "file ops", "BFCL"],
     summary:
       "A routed 4B file-operation specialist distilled from frontier/gold trajectories, with the breadth regression disclosed in the package.",
@@ -949,6 +971,22 @@ export const artifacts: ArtifactEntry[] = [
     date: "2026-09-03",
     kind: "Research specialist package",
     modelRepoId: "posttrainllm/qwen3-4b-rest-fused",
+    decision: {
+      question:
+        "The candidate finished the file tasks 2.42× faster. Where would you use it?",
+      choices: [
+        [
+          "As the default planner",
+          "That speedup only covers file tasks. On the other 45 tasks, the candidate solved 25 and the original solved 30.",
+        ],
+        [
+          "For file operations",
+          "Yes. It solved all 12 file tasks and made zero unexpected changes. The original solved nine and made eight unexpected changes.",
+        ],
+      ],
+      label: "Compare time, memory and errors",
+      href: "/docs/factory/public-artifacts/#qwen3-4b-rest-fused",
+    },
     tags: ["agentic", "ReST", "tool calling", "BFCL"],
     summary:
       "Fresh requalification confirms a perfect, safer, faster file-ops specialist while rejecting it as the general successor because breadth regressed.",
@@ -1065,9 +1103,25 @@ export const artifacts: ArtifactEntry[] = [
     date: "2026-07-03",
     kind: "Rejected specialist weights",
     modelRepoId: "posttrainllm/qwen3-4b-multibackend-distilled",
+    decision: {
+      question:
+        "Both specialists passed every file task. Which did better on unfamiliar tools?",
+      choices: [
+        [
+          "The file specialist",
+          "Yes. It scored 42.3% across 52 other tasks. The original model still led at 59.6%.",
+        ],
+        [
+          "The model trained on more tools",
+          "Extra demonstrations did not help here. This model scored 30.8%, trailing the file specialist by 11.5 percentage points.",
+        ],
+      ],
+      label: "See where the training examples went wrong",
+      href: "/docs/techniques/distillation/#worked-example-should-a-file-specialist-replace-the-planner",
+    },
     tags: ["distillation", "tool calling", "negative transfer", "rejected"],
     summary:
-      "A public failed attempt that retained 100% file-ops depth but drove the recorded breadth score down to 31%.",
+      "A public failed attempt that retained 100% file-ops depth but drove the recorded breadth score down to 30.8%.",
     lede: "Adding multibackend teacher data did not create a broader agent. It preserved the saturated file-ops score while producing the worst breadth result in the recorded Qwen3-4B lineage. The public weights are useful as a reproducible warning: breadth gates must be frozen before specialist distillation.",
     metrics: [
       {
@@ -1078,13 +1132,13 @@ export const artifacts: ArtifactEntry[] = [
       },
       {
         label: "Breadth",
-        value: "31%",
+        value: "30.8%",
         context: "down from 59.6% stock",
         evidence: "historical",
       },
       {
         label: "Breadth delta",
-        value: "-28.6pp",
+        value: "-28.8pp",
         context: "recorded stock-to-candidate change",
         evidence: "derived",
       },
@@ -1099,7 +1153,7 @@ export const artifacts: ArtifactEntry[] = [
       {
         name: "Multibackend-distilled 4B",
         metric: "recorded depth / breadth",
-        score: "100% / 31%",
+        score: "100% / 30.8%",
         size: "4B",
         comparability: "Direct",
         note: "The target gate stayed saturated while breadth collapsed.",
@@ -1110,7 +1164,7 @@ export const artifacts: ArtifactEntry[] = [
         score: "58% / 59.6%",
         size: "4B",
         comparability: "Direct",
-        note: "The candidate gained depth but lost 28.6 breadth points.",
+        note: "The candidate gained depth but lost 28.8 breadth points.",
       },
       {
         name: "File-ops-distilled 4B",
@@ -1122,11 +1176,11 @@ export const artifacts: ArtifactEntry[] = [
       },
       {
         name: "ReST-fused 4B",
-        metric: "same recorded depth / breadth family",
-        score: "100% / 65%",
+        metric: "later paired run, 12 file tasks and 45 other tasks",
+        score: "12/12 and 25/45",
         size: "4B",
-        comparability: "Direct",
-        note: "The later teacher-free ReST attempt is the breadth-preserving research candidate.",
+        comparability: "Directional",
+        note: "The later ReST run used a different suite. Its own baseline scored 30/45 on breadth.",
       },
     ],
     tables: [
@@ -1136,14 +1190,7 @@ export const artifacts: ArtifactEntry[] = [
         rows: [
           ["A0", "Stock Qwen3-4B", "58%", "59.6%", "Baseline"],
           ["A1", "File-ops distillation", "100%", "42.3%", "Route only"],
-          ["A2", "Multibackend distillation", "100%", "31%", "Reject"],
-          [
-            "A3",
-            "Teacher-free ReST",
-            "100%",
-            "65%",
-            "Research-only routed ship",
-          ],
+          ["A2", "Multibackend distillation", "100%", "30.8%", "Reject"],
         ],
       },
     ],
@@ -1165,7 +1212,7 @@ export const artifacts: ArtifactEntry[] = [
     blockers: [
       {
         blocker: "Breadth collapsed",
-        why: "The recorded 31% breadth result is 28.6 points below stock and 11.3 points below the narrower file-ops distillation.",
+        why: "The recorded 30.8% breadth result is 28.8 points below stock and 11.5 points below the narrower file-ops distillation.",
         unblock:
           "Do not promote this checkpoint. Start from a breadth-preserving recipe with a frozen regression gate.",
       },
@@ -1187,6 +1234,22 @@ export const artifacts: ArtifactEntry[] = [
     date: "2026-07-03",
     kind: "MLX conversion artifact",
     modelRepoId: "posttrainllm/vibethinker-3b-mlx",
+    decision: {
+      question:
+        "The conversion solved 40 of 40 math problems. What would you test next?",
+      choices: [
+        [
+          "Compare both versions on the same unseen problems",
+          "Yes. Match the prompts and decoding settings, then compare each answer to check what changed during conversion.",
+        ],
+        [
+          "Repeat the same 40 problems on MLX",
+          "This checks repeatability. To measure the effect of conversion, you also need results from the original model on the same tasks.",
+        ],
+      ],
+      label: "Review the limits of the math test",
+      href: "/docs/factory/public-artifacts/#vibethinker-3b-mlx",
+    },
     tags: ["MLX", "conversion", "reasoning", "archive"],
     summary:
       "A public Apple-Silicon-friendly conversion of WeiboAI/VibeThinker-3B, preserved as a runtime artifact rather than claimed as a PostTrainLLM-trained model.",
@@ -1320,6 +1383,22 @@ export const artifacts: ArtifactEntry[] = [
     date: "2026-07-03",
     kind: "Unqualified distilled weights",
     modelRepoId: "posttrainllm/vibethinker-3b-agentic-distilled",
+    decision: {
+      question:
+        "How would you check whether tool training preserved reasoning?",
+      choices: [
+        [
+          "Count successful tool calls",
+          "Tool success alone cannot tell you whether the model lost reasoning ability. The original math score predates this training.",
+        ],
+        [
+          "Test both skills before and after training",
+          "Yes. Give both checkpoints the same held-out tool and math tasks. Those paired results are still missing.",
+        ],
+      ],
+      label: "See which evaluations are missing",
+      href: "/docs/factory/public-artifacts/#vibethinker-3b-agentic-distilled",
+    },
     tags: ["distillation", "agentic", "VibeThinker", "inconclusive"],
     summary:
       "A preserved agentic distillation checkpoint whose public weights outlived its evaluation evidence; no current win can be claimed.",
@@ -1507,7 +1586,7 @@ export const artifacts: ArtifactEntry[] = [
             "mt4b_mb_fused",
             "qwen3-4b-multibackend-distilled",
             "archive / failed attempt",
-            "Negative-transfer comparison artifact: depth 100%, breadth 31%",
+            "Negative-transfer comparison artifact: depth 100%, breadth 30.8%",
           ],
           [
             "vibethinker-3b-mlx",
