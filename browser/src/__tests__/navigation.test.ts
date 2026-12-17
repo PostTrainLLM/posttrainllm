@@ -11,7 +11,11 @@ const evidenceUrl =
   "https://github.com/PostTrainLLM/posttrainllm/blob/example/report.json";
 const quickstart = origin + "/docs/quickstart/";
 
-function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
+function setup(
+  evidence = false,
+  href = evidence ? evidenceUrl : quickstart,
+  model = false,
+) {
   vi.useFakeTimers();
   const track = vi.fn();
   const flush = vi.fn().mockResolvedValue(undefined);
@@ -31,7 +35,11 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
       querySelector,
       visibilityState: "visible",
       documentElement: { dataset: { telemetry: "enabled" } },
-      getElementById: () => evidence && { addEventListener: add("exercise") },
+      getElementById: (id: string) =>
+        evidence &&
+        id === (model ? "model-check" : "pace-v8") && {
+          addEventListener: add("exercise"),
+        },
       addEventListener: add("generic"),
     },
     navigator: { userAgent: "Chrome" },
@@ -54,7 +62,10 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
       if (
         query === "a[href]" ||
         (evidence
-          ? query === "[data-pace-evidence] a[href]"
+          ? query ===
+            (model
+              ? "a[data-model-evidence][href]"
+              : "[data-pace-evidence] a[href]")
           : query === "[data-log]")
       )
         return anchor;
@@ -86,6 +97,19 @@ function setup(evidence = false, href = evidence ? evidenceUrl : quickstart) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("flushes the model evidence event once and preserves the exact section", async () => {
+  const href = origin + "/docs/factory/public-artifacts/#vibethinker-3b-mlx";
+  const t = setup(true, href, true);
+  t.click();
+  expect(t.preventDefault).toHaveBeenCalledOnce();
+  expect(t.assign).not.toHaveBeenCalled();
+  await vi.runAllTimersAsync();
+  expect(t.assign.mock.calls).toEqual([[href]]);
+  expect(t.track.mock.calls).toEqual([["model_decision_evidence_opened"]]);
+  expect(t.fetch).not.toHaveBeenCalled();
+  expect(t.flushForNavigation).toHaveBeenCalledOnce();
 });
 
 it.each([true, false])(
