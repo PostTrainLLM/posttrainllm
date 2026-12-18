@@ -32,10 +32,11 @@ import {
       </p>
       <h1>Every experiment. Including the ones that said no.</h1>
       <p class="lede">
-        This is the complete evidence-backed history of posttrainllm. Nothing is
-        queued or quietly “not tried.” Each historical question ends in a
-        measured result or a final disposition, with the lesson preserved for
-        your next fresh experiment.
+        Two models passed every file task. One trained on more tools. Which
+        model did better on 52 unfamiliar tasks?
+        <a href="/artifacts/qwen3-4b-multibackend-distilled#model-check">
+          Make your pick and check the scores →
+        </a>
       </p>
       <div class="summary" aria-label="Experiment archive summary">
         <div>
@@ -337,6 +338,15 @@ import {
     gap: 22px;
     margin-top: 24px;
   }
+  .lede a {
+    display: block;
+    width: fit-content;
+    padding: 10px 0;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    color: #48e5c2;
+    font-weight: 600;
+  }
   .hero-links a,
   .experiment a {
     color: #48e5c2;
@@ -435,6 +445,7 @@ import {
     gap: 14px;
   }
   .experiment {
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     padding: 24px;
@@ -533,6 +544,7 @@ import {
     line-height: 1.55;
   }
   .experiment footer {
+    flex-wrap: wrap;
     margin-top: auto;
     padding-top: 16px;
     border-top: 1px solid #252a32;
