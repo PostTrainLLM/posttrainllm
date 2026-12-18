@@ -6,14 +6,17 @@ file. The dry run downloads no model weights and starts no training.
 
 ## Build the CLI
 
-Use macOS 14 or later with full Xcode selected and Swift 6.1 or later.
-The first build fetches package dependencies. If Xcode needs the Metal
-toolchain, run `xcodebuild -downloadComponent MetalToolchain` first.
+These steps were tested on Apple silicon with Xcode 26.6. Select the full
+Xcode installation under Settings → Locations → Command Line Tools.
+The Xcode build fetches package dependencies and compiles the Metal shaders.
+If Xcode needs the Metal toolchain, run `xcodebuild -downloadComponent MetalToolchain` first.
 
 ```bash
 git clone https://github.com/PostTrainLLM/posttrainllm.git
-cd posttrainllm
-xcrun swift build --package-path native-mac --product posttrainllm
+cd posttrainllm/native-mac
+xcodebuild -scheme posttrainllm -destination 'platform=macOS,arch=arm64' \
+  -configuration Debug -derivedDataPath .xcode-build build
+cd ..
 ```
 
 ## Preview a recipe
@@ -22,7 +25,7 @@ Run this from the repository root. The sample gallery contains model
 descriptions only.
 
 ```bash
-native-mac/.build/debug/posttrainllm quickstart \
+native-mac/.xcode-build/Build/Products/Debug/posttrainllm quickstart \
   evals/quickstart-fixtures/sample-chat.jsonl \
   --gallery evals/quickstart-fixtures/gallery.json --dry-run
 ```
@@ -43,7 +46,7 @@ data in the terminal. Check the plan, then answer **y** to start or press
 **Return** to cancel. Add `--dry-run` to preview without the prompt.
 
 ```bash
-native-mac/.build/debug/posttrainllm quickstart mydata.jsonl \
+native-mac/.xcode-build/Build/Products/Debug/posttrainllm quickstart mydata.jsonl \
   --base /path/to/local/model
 ```
 
