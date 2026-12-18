@@ -1,30 +1,54 @@
-# `posttrainllm quickstart` — your first specialist in one command
+# `posttrainllm quickstart` — plan your first specialist on a Mac
 
-`quickstart` turns a data file into a trained, runnable specialist on your
-Mac with **one command and zero ML knowledge**: it inspects the data,
-auto-picks a base from the gallery, infers a LoRA recipe, trains, and
-samples the result so you can see whether it helped. It is the CLI sibling
-of the Mac app's Factory tab (B6) and shares its decision core
-(`RecipeResolver`) with it.
+Try three chat examples from the repository. You’ll see which base model
+the CLI selects, how it would train an adapter, and a preview of the project
+file. The dry run downloads no model weights and starts no training.
 
-Everything runs on-device. No account, no cloud upload — the only network
-is the initial base-model pull.
+## Build the CLI
+
+Use macOS 14 or later with full Xcode selected and Swift 6.1 or later.
+The first build fetches package dependencies. If Xcode needs the Metal
+toolchain, run `xcodebuild -downloadComponent MetalToolchain` first.
+
+```bash
+git clone https://github.com/PostTrainLLM/posttrainllm.git
+cd posttrainllm
+xcrun swift build --package-path native-mac --product posttrainllm
+```
+
+## Preview a recipe
+
+Run this from the repository root. The sample gallery contains model
+descriptions only.
+
+```bash
+native-mac/.build/debug/posttrainllm quickstart \
+  evals/quickstart-fixtures/sample-chat.jsonl \
+  --gallery evals/quickstart-fixtures/gallery.json --dry-run
+```
+
+Look for **3 rows, shape=chat**, the base **qwen3-0.6b-it**, and a LoRA
+recipe with rank 8 and 300 steps. The small dataset warning is expected.
+Three rows test the setup. They can’t show whether training improves a model.
+
+Try replacing `sample-chat.jsonl` with `sample-toolcalls.jsonl`. Which
+settings change? Check the base model and the maximum sequence length.
+The tool-call plan allows 2,048 tokens instead of 1,024.
 
 ## One command
 
-```bash
-posttrainllm quickstart mydata.jsonl --yes
-```
-
-That inspects `mydata.jsonl`, resolves a `(base, recipe)`, trains an adapter
-to `adapter.lora`, writes a reproducible `posttrainllm.project.json`, and prints
-a few sample completions from the new specialist.
-
-See the plan **without training** first:
+To train on your own data, replace both paths below with your JSONL file
+and a compatible local model directory. The CLI prints a sample of your
+data in the terminal. Check the plan, then answer **y** to start or press
+**Return** to cancel. Add `--dry-run` to preview without the prompt.
 
 ```bash
-posttrainllm quickstart mydata.jsonl --dry-run
+native-mac/.build/debug/posttrainllm quickstart mydata.jsonl \
+  --base /path/to/local/model
 ```
+
+After training, compare the adapter and base on the same held-out examples.
+Use the generated samples for a quick inspection.
 
 ## What it accepts
 
@@ -63,9 +87,9 @@ The full mapping lives in `RecipeResolver` (see
 
 | Flag | Meaning |
 |---|---|
-| `--dry-run` | print the resolved plan + project file; train nothing |
+| `--dry-run` | preview the plan and project file without training |
 | `--base <id\|path\|hf-id>` | override the auto-picked base |
-| `--gallery <path>` | gallery `manifest.json` (default: `./gallery/manifest.json`) |
+| `--gallery <path>` | try this file first, then `gallery/manifest.json` and `browser/public/gallery/manifest.json` |
 | `--out <path>` | adapter output (default `adapter.lora`) |
 | `--samples <N>` | demo samples after training (default 3) |
 | `--yes`, `-y` | skip the train confirmation |
@@ -86,6 +110,6 @@ project preview carries an adapter pin, and a missing file exits non-zero.
   it prints the plan but routes you to `posttrainllm train`.
 - **Auto-pull of a bare gallery id** isn't wired: if the auto-picked base is
   a gallery id with no local weights, pass `--base <local-path-or-hf-id>`
-  (or `posttrainllm pull` it first). Paths and HF ids train directly.
+  to point to a local directory or a Hugging Face model ID.
 - **Single SFT pass** — no SFT→DPO→quantize chains yet (the recipe resolver
   can grow stages later). See `docs/prds/B33-laptop-finetune-onboarding.md`.
