@@ -77,8 +77,7 @@ non-zero rather than guessing silently.
   `lr 2e-4`, sequence packing on, NEFTune on. The resolved recipe is printed
   before any training so you can eyeball it.
 
-The full mapping lives in `RecipeResolver` (see
-`native-mac/Sources/TinyGPTModel/RecipeResolver.swift`) and is unit-tested.
+See the [recipe selection rules](https://github.com/PostTrainLLM/posttrainllm/blob/main/native-mac/Sources/TinyGPTModel/RecipeResolver.swift) for the full mapping.
 
 ## Output
 
@@ -115,4 +114,4 @@ project preview carries an adapter pin, and a missing file exits non-zero.
   a gallery id with no local weights, pass `--base <local-path-or-hf-id>`
   to point to a local directory or a Hugging Face model ID.
 - **Single SFT pass** — no SFT→DPO→quantize chains yet (the recipe resolver
-  can grow stages later). See `docs/prds/B33-laptop-finetune-onboarding.md`.
+  can grow stages later). See the [quickstart design](https://github.com/PostTrainLLM/posttrainllm/blob/main/docs/prds/B33-laptop-finetune-onboarding.md).
