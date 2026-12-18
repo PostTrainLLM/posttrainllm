@@ -13,6 +13,23 @@ import {
 } from "../data/experimentArchive";
 
 describe("experiment archive navigation", () => {
+  it("opens a two-choice model exercise directly from the archive", () => {
+    const page = readFileSync(
+      resolve(import.meta.dirname, "../pages/experiments.astro"),
+      "utf8",
+    );
+    const slug = "qwen3-4b-multibackend-distilled";
+    expect(page).toContain(`href="/artifacts/${slug}#model-check"`);
+    expect(
+      artifacts.find((item) => item.slug === slug)?.decision?.choices,
+    ).toHaveLength(2);
+    const target = readFileSync(
+      resolve(import.meta.dirname, "../pages/artifacts/[slug].astro"),
+      "utf8",
+    );
+    expect(target).toContain('id="model-check"');
+  });
+
   it("classifies the evidence behind every public headline metric", () => {
     const evidenceClasses = new Set([
       "measured",
