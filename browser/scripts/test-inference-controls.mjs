@@ -10,8 +10,10 @@ const origin = liveOrigin ?? "http://localhost:43791";
 const CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5";
 const dist = resolve(import.meta.dirname, "../dist");
 const runtime = `
-window.fixture = { loads: [], runs: [], disposed: [] };
-export const env = {};
+window.fixture ??= { loads: [], runs: [], disposed: [] };
+let initialProxy;
+
+export const env = { backends: { onnx: { wasm: {} } } };
 export class TextStreamer {
   constructor(tokenizer, options) { this.options = options; }
 }
@@ -20,7 +22,9 @@ export class InterruptableStoppingCriteria {
   interrupt() { this.interrupted = true; }
 }
 export async function pipeline(task, id, options) {
-  const load = { task, id, device: options.device, dtype: options.dtype, progress: options.progress_callback };
+  initialProxy ??= env.backends.onnx.wasm.proxy;
+  if (initialProxy !== env.backends.onnx.wasm.proxy) throw new Error("Proxy mode changed on initialized runtime");
+  const load = { task, id, device: options.device, dtype: options.dtype, proxy: env.backends.onnx.wasm.proxy, progress: options.progress_callback };
   window.fixture.loads.push(load);
   options.progress_callback({ status: 'progress', loaded: 1, total: 2, file: 'model.onnx' });
   if (id === 'fixture/fail') throw new Error('controlled load failure');
@@ -153,14 +157,15 @@ async function verifyCustomAndLoading(page) {
   ]);
   assert.deepEqual(
     await page.evaluate(() => {
-      const { task, id, device, dtype } = window.fixture.loads[0];
-      return { task, id, device, dtype };
+      const { task, id, device, dtype, proxy } = window.fixture.loads[0];
+      return { task, id, device, dtype, proxy };
     }),
     {
       task: "text-generation",
       id: "fixture/custom",
       device: "wasm",
       dtype: "q4f16",
+      proxy: true,
     },
   );
   await finishLoad(page, 0);
@@ -273,6 +278,28 @@ async function verifyInvalidationAndFailures(page) {
   assert.equal(await page.locator("#gen").isDisabled(), true);
 }
 
+async function verifyDeviceSwitch(page) {
+  await page.locator("#device").selectOption("webgpu");
+  await page.locator("#load").click();
+  await finishLoad(page, 3);
+  assert.match(await page.locator("#loadStatus").textContent(), /on WEBGPU/);
+  await page.locator("#device").selectOption("wasm");
+  await page.locator("#load").click();
+  await finishLoad(page, 4);
+  assert.match(await page.locator("#loadStatus").textContent(), /on WASM/);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.fixture.loads
+        .slice(3)
+        .map(({ device, proxy }) => ({ device, proxy })),
+    ),
+    [
+      { device: "webgpu", proxy: false },
+      { device: "wasm", proxy: true },
+    ],
+  );
+}
+
 await test("inference selection, generation, cancellation and late progress", async () => {
   const browser = await chromium.launch({
     channel: process.platform === "darwin" ? "chrome" : undefined,
@@ -282,10 +309,16 @@ await test("inference selection, generation, cancellation and late progress", as
       viewport: { width: 390, height: 844 },
       serviceWorkers: "block",
     });
+    // Simulate availability only; actual hardware is never used by the fixture.
+    await page.addInitScript(() => {
+      if (!navigator.gpu)
+        Object.defineProperty(navigator, "gpu", { value: {} });
+    });
     await page.route("**/*", routePage);
     await verifyCustomAndLoading(page);
     await verifyGeneration(page);
     await verifyInvalidationAndFailures(page);
+    await verifyDeviceSwitch(page);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,

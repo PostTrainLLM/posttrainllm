@@ -330,15 +330,20 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       loadBar.style.width = "0%";
       try {
         if (previous) await previous.dispose();
+        // ONNX Runtime initializes its proxy mode once per module instance.
+        // Keep each device in its own module without changing the HTTP asset.
+        const runtimeUrl = `${TX}#${device}`;
         const {
           pipeline,
           TextStreamer: TS,
           InterruptableStoppingCriteria: ISC,
           env,
-        } = await import(/* @vite-ignore */ TX);
+        } = await import(/* @vite-ignore */ runtimeUrl);
         TextStreamer = TS;
         InterruptableStoppingCriteria = ISC;
         env.allowLocalModels = false; // always pull from the HF hub
+        // WASM inference must yield to the UI so Stop can interrupt a running model.
+        env.backends.onnx.wasm.proxy = device === "wasm";
         generator = await pipeline("text-generation", id, {
           device,
           dtype,
