@@ -101,6 +101,9 @@ jobs:
       - name: Verify two-thread WASM bootstrap under production isolation headers
         working-directory: browser
         run: pnpm run test:ort-bootstrap
+      - name: Verify inference controls with an intercepted model runtime
+        working-directory: browser
+        run: node scripts/test-inference-controls.mjs
 
   mac:
     name: mac (swift build + xcodebuild test)
