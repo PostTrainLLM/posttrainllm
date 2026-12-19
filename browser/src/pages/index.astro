@@ -16,7 +16,13 @@ import { content } from "../data/home-content";
       <Fragment slot="footer">
         <!-- Spread has no source-link field. These remain reachable without JS;
              the inline script places them beside their result before paint. -->
-        <nav class="home-sources" aria-label="published result sources">
+        <nav
+          class="home-sources"
+          aria-label="training exercise and published results"
+        >
+          <a class="home-kitchen" href="/articles/how-to-cook-an-llm">
+            train a tiny model in your browser <span aria-hidden="true">→</span>
+          </a>
           {
             content.sources.map((source) => (
               <a data-home-source={source.section} href={source.href}>
@@ -73,6 +79,8 @@ import { content } from "../data/home-content";
       (lede?.parentElement ?? copy)?.append(link);
     });
     const sources = document.querySelector(".home-sources");
+    const kitchen = sources?.querySelector(".home-kitchen");
+    if (kitchen) document.querySelector(".identity-actions")?.append(kitchen);
     if (sources && !sources.children.length) sources.remove();
     // Template links have no attribute passthrough. Attach before the deferred shared logger handles clicks.
     document
@@ -130,6 +138,15 @@ import { content } from "../data/home-content";
   }
   .home-workbench [data-home-source]:hover {
     color: var(--brand-ink);
+  }
+  .home-workbench .home-kitchen {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    color: var(--brand-ink);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
   }
   .home-project-badge {
     display: flex;
