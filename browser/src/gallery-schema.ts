@@ -105,3 +105,9 @@ export interface GalleryManifest {
 export function browserPlayable(model: { kind?: string; id: string }): boolean {
   return model.kind === undefined || model.kind === "browser-bin";
 }
+
+/** A gallery link already specifies what to open on a first visit. */
+export function galleryEntry(search: string, tourSeen: boolean) {
+  const wantedId = new URLSearchParams(search).get("gallery")?.trim() || null;
+  return { wantedId, showWelcome: !wantedId && !tourSeen };
+}

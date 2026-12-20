@@ -15,7 +15,7 @@ import {
 } from "../../webgpu/kernels";
 import { TinyGptBackend, usingMemory64 } from "./backend";
 import { HF_CATALOG, HfFetchError, fetchHfText } from "./datasets";
-import { browserPlayable } from "./gallery-schema";
+import { browserPlayable, galleryEntry } from "./gallery-schema";
 import { LossChart } from "./charts";
 import { offerKitchenBatch } from "./kitchen/trainer-import";
 import {
@@ -3736,7 +3736,12 @@ async function init(): Promise<void> {
 
 void init().then(() => {
   initPopovers();
-  setupTour();
+  // Choose one initial dialog. Never mark the tour seen for a deep link.
+  const { wantedId, showWelcome } = galleryEntry(
+    window.location.search,
+    hasSeenTour(),
+  );
+  setupTour(showWelcome);
   applyConfigFromUrl();
   offerKitchenBatch(
     els.corpus,
@@ -3750,7 +3755,7 @@ void init().then(() => {
   setupIntroCard();
   setupStickyStats();
   setupKeyboardShortcuts();
-  setupGallery();
+  setupGallery(wantedId);
   setupDefaultCorpus();
   setupScreens();
   setupSystemPressure();
@@ -4237,7 +4242,7 @@ interface GalleryManifest {
   models: GalleryModel[];
 }
 
-async function setupGallery(): Promise<void> {
+async function setupGallery(wantedId: string | null): Promise<void> {
   const banner = document.getElementById("demoBanner");
   const openBtn = document.getElementById(
     "openGalleryBtn",
@@ -4277,7 +4282,6 @@ async function setupGallery(): Promise<void> {
     banner.hidden = true;
     return;
   }
-  const wantedId = new URLSearchParams(window.location.search).get("gallery");
   const requested = manifest.models.find((model) => model.id === wantedId);
   manifest.models = manifest.models.filter(browserPlayable);
   if (!manifest.models.length) {
@@ -4633,6 +4637,10 @@ async function loadGalleryCard(
         "sample",
       ) as HTMLButtonElement | null;
       if (sample && !sample.disabled) {
+        setOutput(
+          "Model ready. Choose Generate to continue the starting text.",
+          true,
+        );
         sample.focus();
         return;
       }
@@ -4712,7 +4720,7 @@ function setupStickyStats(): void {
   void origSetRunning;
 }
 
-function setupTour(): void {
+function setupTour(showWelcome: boolean): void {
   const tourBtn = document.getElementById(
     "tourBtn",
   ) as HTMLButtonElement | null;
@@ -4756,7 +4764,7 @@ function setupTour(): void {
     // Auto-show on first visit only. hasSeenTour() / markTourSeen() use
     // localStorage so the modal doesn't reappear after the user picked an
     // option. Returning visitors land straight into the playground.
-    if (!hasSeenTour() && typeof welcome.showModal === "function") {
+    if (showWelcome && typeof welcome.showModal === "function") {
       welcome.showModal();
       // Don't fire playground_loaded yet — wait for the user to pick an
       // option so the analytics event carries the "took_tour" intent.

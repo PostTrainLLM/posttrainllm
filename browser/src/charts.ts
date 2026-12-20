@@ -53,7 +53,14 @@ export class LossChart {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas context unavailable");
     this.ctx = ctx;
-    this.setupHiDpi();
+    // The Watch screen starts hidden. Size the bitmap once CSS has laid
+    // out the chart, and again when the available space changes.
+    new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width <= 0 || height <= 0) return;
+      this.setupHiDpi(width, height);
+      this.draw();
+    }).observe(canvas);
     this.attachHoverInspect();
     this.draw();
     // Pause the pulse-redraw when the tab is hidden — the user can't see it,
@@ -119,16 +126,11 @@ export class LossChart {
    * (e.g. width: 100%, height: 420px on .hero-loss canvas#chart) drive the
    * logical chart size — not the static width/height attributes.
    */
-  private setupHiDpi(): void {
+  private setupHiDpi(cssW: number, cssH: number): void {
     const dpr = window.devicePixelRatio || 1;
     const { canvas } = this;
-    const rect = canvas.getBoundingClientRect();
-    const cssW = rect.width || canvas.width;
-    const cssH = rect.height || canvas.height;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
     this.ctx.scale(dpr, dpr);
   }
 
