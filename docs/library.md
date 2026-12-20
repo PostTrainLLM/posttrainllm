@@ -34,7 +34,7 @@ URLs and Markdown mirrors remain available.
 | Shelf       | Use it for                                      | Start here                                                                                                                           |
 | ----------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Outcomes    | Final dispositions and failure explanations     | [Attempt ledger](attempt-ledger.md), [public artifacts](factory/public-artifacts.md)                                                 |
-| Performance | Measurements, harness design, and method limits | [Benchmark harness design](performance/benchmark_harness_design.md), [Mac decode baseline](research/mac_decode_baseline_m5pro.md)    |
+| Performance | Measurements, harness design, and method limits | [Benchmark harness design](performance/benchmark_harness_design.md), [Mac decode baseline](research/mac_decode_baseline_m5pro.md), [Pace Glimmer latency](research/pace-glimmer-1-5-inference.md) |
 | Research    | Benchmark and landscape findings, with sources  | [Inference benchmark survey](research/inference_benchmarks_may_2026.md), [external products reviewed](external-products-reviewed.md) |
 | Audits      | Coverage and validation boundaries              | [History coverage](audits/history-coverage-audit.md), [docs quality](audits/docs-quality-audit.md)                                   |
 

@@ -49,7 +49,7 @@ Selecting Glimmer starts loading installed weights. Launching with Glimmer selec
 
 ## Native verification
 
-Run from the [Pace checkout](https://github.com/HeyPace/pace/tree/b3551f188a368e25eeed52bc0555193419534c5c) with the verified model and Homebrew server installed. This opt-in test uses the real local server and synthetic questions. It checks action parsing without opening Music.
+Run from the [Pace checkout](https://github.com/HeyPace/pace/tree/ba065ddd8dbde8485c79276ed39428b7c194dcc2) with the verified model and Homebrew server installed. This opt-in test uses the real local server and synthetic questions. It checks action parsing without opening Music.
 
 ```sh
 TEST_RUNNER_PACE_TEST_GLIMMER=1 bash scripts/test-pace.sh PaceGlimmerTests
@@ -57,21 +57,35 @@ TEST_RUNNER_PACE_TEST_GLIMMER=1 bash scripts/test-pace.sh PaceGlimmerTests
 
 The native test starts the timer at the planner call, immediately after requesting preload for the first question. It requires one completed text delivery, the expected answer word and the direct route. Classification, audio capture, UI scheduling and speech synthesis are outside this timer. Unlike the streaming probe, these times include readiness checks, the production prompt, full generation and output validation.
 
-| Native direct answer | First run, seconds | Repeat run, seconds |
-| --- | ---: | ---: |
-| Italy, preload just started | 6.895 | 6.256 |
-| France | 0.840 | 0.831 |
-| Multiplication | 0.851 | 0.837 |
-| Ocean | 1.263 | 1.297 |
-| Planet | 0.855 | 0.842 |
-| Portugal | 1.016 | 0.912 |
-| Gold | 0.840 | 0.862 |
-| **Warm median from unrounded times** | **0.853** | **0.852** |
+| Native direct answer | First run, seconds | Repeat run, seconds | Stop validation run, seconds | Final build, seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Italy, preload just started | 6.895 | 6.256 | 6.592 | 6.157 |
+| France | 0.840 | 0.831 | 0.853 | 0.855 |
+| Multiplication | 0.851 | 0.837 | 0.862 | 0.872 |
+| Ocean | 1.263 | 1.297 | 1.313 | 1.320 |
+| Planet | 0.855 | 0.842 | 0.902 | 0.867 |
+| Portugal | 1.016 | 0.912 | 0.923 | 0.916 |
+| Gold | 0.840 | 0.862 | 0.857 | 0.881 |
+| **Warm median from unrounded times** | **0.853** | **0.852** | 0.882 | 0.877 |
 
 Before this change, the [full planner smoke test](https://github.com/HeyPace/pace/tree/2d3611e) took 12.445 s on the first France question, 2.830 s for the repeat and 29.021 s for the structured Music prompt. Those are separate observations with different prompts and model state. They are not paired baselines for the native table.
 
 The first run exposed a separate reliability problem. A 30.774 s action response was valid JSON but used `args {` instead of `args`. The parser found no executable action. Pace now buffers Glimmer's structured output, checks the envelope and requires an action to yield at least one parsed step. It retries an unusable plan once with explicit key instructions and then reports failure. This check does not replace action authorization or establish that every proposed action is correct.
 
 On the repeat run, the malformed-key fixture was rejected and the real action prompt produced one parsed Music launch in 28.313 s. The application was never launched by the test. The test also invoked the warning and critical handlers on a live child process, checked that warning blocked preload and confirmed that normal pressure permitted a fresh launch. This simulates pressure notifications. It does not exhaust system RAM or prove recovery under actual memory exhaustion.
+
+## Why retry alone was insufficient
+
+A subsequent live run rejected both attempts because the application name was missing from the parsed arguments. The test failed safely with `InvalidPlan`. Adding instructions to a retry could not guarantee the spelling of JSON keys.
+
+[The Glimmer schema change](https://github.com/HeyPace/pace/commit/14bad07b398c68f3a0f80b79be08bf1db8caecfb) disables additional properties at the payload level. The initial allowed fields were `name`, `args`, `calls`, `answer`, `text`, `replacement`, `command` and `target`. Arguments inside `args` stay flexible because each tool has different fields. LM Studio retains its original open payload. The parser and the existing approval checks still decide what can run.
+
+After the schema change, the live action took 29.541 s and produced one parseable Music launch. Review also identified a boundary case in the short answer path. A word stop must name the end-of-turn delimiter. A new role header or end-of-message delimiter could indicate an unfinished turn. Pace rejects both, as well as whitespace-only answers. Critical pressure now surfaces a memory-specific interruption even if normal pressure returns before the cancelled request unwinds.
+
+The stop validation run exposed a further limitation. The direct answers succeeded, but both launch attempts lacked a usable application argument. Closing the outer payload could not constrain an open argument dictionary. Pace rejected both. [The targeted retry](https://github.com/HeyPace/pace/commit/ba065ddd8dbde8485c79276ed39428b7c194dcc2) requires an `App.launch` payload with `args.app` when retrying an invalid single launch. It does not force an action intent. A spoken clarification or refusal remains valid. Other tools keep flexible arguments. The normal schema also accepts the parser’s dictation and edit aliases `body`, `value`, `mode`, `instruction` and `operation`.
+
+## Final verification
+
+The focused suite at `ba065dd` passed 174 tests with no skips. It includes real local inference, a fixture that supplies a malformed launch followed by a correct one, a two-attempt failure test, and simulated memory pressure. The live Music plan took 29.824 s and parsed to one launch without executing it. The final warm median was 0.877 s for complete short answers. The signed app started on the test Mac. Native UI automation was unavailable for the final typed-chat check. The timing table measures the planner in the test host.
 
 **Decision.** Keep direct answers for bounded questions and retain the standard local path elsewhere. Preload only after a user selects the model. Keep the three-minute sleep timer. The slow structured turn remains a separate bottleneck. A broader rollout of direct generation would need paired task-quality checks on ambiguous questions, multi-turn references and action plans, plus measurements from end of speech to first audible response.

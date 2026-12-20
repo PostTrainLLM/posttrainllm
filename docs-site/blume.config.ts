@@ -80,6 +80,7 @@ export default defineConfig({
           "/attempt-ledger",
           "/factory/public-artifacts",
           "/research/mac_decode_baseline_m5pro",
+          "/research/pace-glimmer-1-5-inference",
           "/audits/history-coverage-audit",
           "/external-products-reviewed",
         ],
