@@ -19,6 +19,10 @@ prefill vs decode on an H100 — where does each bottleneck?"
 293–767 tok/s; today's bf16 4B via the HF path managed **7 tok/s**, a
 textbook bandwidth-bound-plus-unoptimized-kernel case.
 
+[Measuring Glimmer in Pace on M5 Pro](../research/pace-glimmer-1-5-inference.md)
+shows how the number of tokens generated before visible text affects answer latency
+even when the model and hardware stay fixed.
+
 **2. KV-cache memory math.** Size it by hand:
 `2·n_layers·n_kv_heads·head_dim·seq·batch·bytes`; why KV (not weights) caps
 batch/context. "KV for Llama-3-70B @ 8k, batch 32 — what limits concurrency?"
