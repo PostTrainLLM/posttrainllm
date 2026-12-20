@@ -151,6 +151,7 @@
       "id": "flagship-huge",
       "name": "flagship-huge",
       "file": "flagship-huge.tinygpt",
+      "kind": "mac-posttrainllm",
       "corpus": "BPE-trained (vocab 49152)",
       "params": "34.6M",
       "paramCount": 34615552,

@@ -15,6 +15,7 @@ import {
 } from "../../webgpu/kernels";
 import { TinyGptBackend, usingMemory64 } from "./backend";
 import { HF_CATALOG, HfFetchError, fetchHfText } from "./datasets";
+import { browserPlayable } from "./gallery-schema";
 import { LossChart } from "./charts";
 import { offerKitchenBatch } from "./kitchen/trainer-import";
 import {
@@ -4158,6 +4159,7 @@ function updateGpuAccelPills(extras: { cooperativeMatrix?: boolean }): void {
 // banner. Click → opens the gallery dialog with one card per entry. Click a
 // card → fetch + load via the same path as model upload.
 interface GalleryModel {
+  kind?: string;
   id: string;
   name: string;
   icon?: string;
@@ -4275,6 +4277,13 @@ async function setupGallery(): Promise<void> {
     banner.hidden = true;
     return;
   }
+  const wantedId = new URLSearchParams(window.location.search).get("gallery");
+  const requested = manifest.models.find((model) => model.id === wantedId);
+  manifest.models = manifest.models.filter(browserPlayable);
+  if (!manifest.models.length) {
+    banner.hidden = true;
+    return;
+  }
   // Banner stays visible (it was pre-painted that way to kill layout shift).
 
   closeBtn.addEventListener("click", () => dialog.close());
@@ -4292,10 +4301,15 @@ async function setupGallery(): Promise<void> {
   // Deep link: /playground?gallery=<id> (e.g. the leaderboard "try →" button)
   // opens the gallery and auto-loads that specific checkpoint. If the id is
   // unknown, still open the gallery so the visitor lands on the model list.
-  const wantedId = new URLSearchParams(window.location.search).get("gallery");
   if (wantedId) {
     renderGallery(manifest, dialog, grid, noteEl);
     dialog.showModal();
+    if (requested && !browserPlayable(requested)) {
+      if (noteEl) {
+        noteEl.textContent = `${requested.name} has scores only. Choose a model below to try in your browser.`;
+      }
+      return;
+    }
     const target = grid.querySelector<HTMLButtonElement>(
       `.gallery-card[data-id="${window.CSS && CSS.escape ? CSS.escape(wantedId) : wantedId}"]`,
     );

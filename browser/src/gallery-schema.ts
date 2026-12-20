@@ -100,3 +100,8 @@ export interface GalleryManifest {
   /** All published models, in display order. */
   models: GalleryModel[];
 }
+
+/** Older browser checkpoints predate the kind field. */
+export function browserPlayable(model: { kind?: string; id: string }): boolean {
+  return model.kind === undefined || model.kind === "browser-bin";
+}
