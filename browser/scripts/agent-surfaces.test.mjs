@@ -248,3 +248,16 @@ test("drift check ignores only generated date metadata across build days", async
     await writeFile(file, body);
   }
 });
+
+test("leaderboard distinguishes bundled models and score-only records", async () => {
+  const md = await readFile(new URL("dist/leaderboard.md", root), "utf8");
+  assert.match(md, /flagship-huge[^\n]+Scores only/);
+  assert.doesNotMatch(md, /gallery=flagship-huge/);
+  assert.match(md, /playground\?gallery=tinystories/);
+  const html = await readFile(new URL("dist/leaderboard.html", root), "utf8");
+  const intro = html.match(/<p class="sub">([^]*?)<\/p>/)?.[1];
+  assert.ok(intro);
+  const text = intro.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  assert.match(text, /playground\. Rows marked/);
+  assert.match(text, /specialists or browse the experiment archive/);
+});
