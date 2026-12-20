@@ -18,6 +18,8 @@ import {
 import { dirname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { absoluteMarkdownLinks } from "../src/lib/agent-surfaces/format.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const BROWSER_ROOT = resolve(here, "..");
 const REPO_ROOT = resolve(BROWSER_ROOT, "..");
@@ -405,23 +407,49 @@ function rewriteAuthoredSourceLinks(target, html) {
       return match;
     }
 
-    const { pathname, suffix } = splitUrlSuffix(rawHref);
-    if (
-      !pathname ||
-      (!pathname.startsWith("/docs/") && pathname.startsWith("/"))
-    ) {
-      return match;
-    }
+    const destination = authoredDestination(sourceDirectory, rawHref);
+    return destination ? `href=${quote}${destination}${quote}` : match;
+  });
+}
 
-    const sourceRelative = pathname.startsWith("/docs/")
-      ? pathname.slice("/docs/".length)
-      : posix.normalize(posix.join(sourceDirectory, pathname));
-    const sourceTarget = resolveAuthoredSourceTarget(sourceRelative);
-    if (!sourceTarget) return match;
+function authoredDestination(sourceDirectory, rawHref) {
+  const { pathname, suffix } = splitUrlSuffix(rawHref);
+  if (
+    !pathname ||
+    (!pathname.startsWith("/docs/") && pathname.startsWith("/"))
+  ) {
+    return null;
+  }
 
-    const destination =
-      generatedDocsRoute(sourceTarget) ?? repositoryUrl(sourceTarget);
-    return destination ? `href=${quote}${destination}${suffix}${quote}` : match;
+  const sourceRelative = pathname.startsWith("/docs/")
+    ? pathname.slice("/docs/".length)
+    : posix.normalize(posix.join(sourceDirectory, pathname));
+  const sourceTarget = resolveAuthoredSourceTarget(sourceRelative);
+  if (!sourceTarget) return null;
+
+  const destination =
+    generatedDocsRoute(sourceTarget) ?? repositoryUrl(sourceTarget);
+  return destination ? destination + suffix : null;
+}
+
+// A sibling of docs/MAP.md is relative to docs/, not the /docs/MAP/ route.
+// Use the same source map as HTML, including nested index documents.
+function rewriteMarkdownSources(target, markdown) {
+  const html =
+    target === resolve(DEST_DIR, "index.md")
+      ? resolve(DEST_DIR, "index.html")
+      : resolve(target.slice(0, -3), "index.html");
+  if (!existsSync(html)) return markdown;
+  const directory = sourceDirectoryForHtml(html);
+  return absoluteMarkdownLinks(markdown, ORIGIN, {
+    resolveLink(href) {
+      if (
+        /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href) ||
+        !/\.md(?:[?#]|$)/i.test(href)
+      )
+        return href;
+      return authoredDestination(directory, href) ?? href;
+    },
   });
 }
 
@@ -580,7 +608,9 @@ function normalizeDocsOutput(directory) {
     const before = readFileSync(target, "utf8");
     const withSourceLinks = entry.name.endsWith(".html")
       ? rewriteAuthoredSourceLinks(target, before)
-      : before;
+      : entry.name.endsWith(".md")
+        ? rewriteMarkdownSources(target, before)
+        : before;
     const deduplicated = entry.name.endsWith(".html")
       ? enforceSinglePageTitle(withSourceLinks)
       : { html: withSourceLinks, removed: 0, demoted: 0 };

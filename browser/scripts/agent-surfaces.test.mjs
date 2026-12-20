@@ -206,6 +206,26 @@ test("real built content supports all three Markdown forms and preserves HTTP se
   );
 });
 
+test("Markdown mirrors and full export resolve links from the authoring file", async () => {
+  for (const [file, route] of [
+    ["MAP", "roadmap/blockers"],
+    ["architecture/how-it-works", "factory/packaging"],
+    ["roadmap", "NEXT"],
+  ]) {
+    const body = await readFile(new URL(`dist/docs/${file}.md`, root), "utf8");
+    assert.ok(body.includes(`](${origin}/docs/${route}/)`), file);
+  }
+  const full = await readFile(new URL("dist/llms-full.txt", root), "utf8");
+  assert.ok(full.includes(`](${origin}/docs/roadmap/blockers/)`));
+  assert.ok(full.includes(`](${origin}/docs/factory/packaging/)`));
+  assert.ok(
+    full.includes(
+      "](https://github.com/PostTrainLLM/posttrainllm/blob/main/AGENTS.md)",
+    ),
+  );
+  assert.ok(!full.includes("/docs/MAP/roadmap/blockers.md"));
+});
+
 test("every advertised Markdown alternate resolves, including docs index aliases", async () => {
   const routes = JSON.parse(
     await readFile(new URL("dist/api/md/_catalog", root), "utf8"),
