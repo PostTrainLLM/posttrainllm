@@ -126,3 +126,35 @@ Two additional trials with `--swa-full` primed the actual template using an empt
 **Recommendation.** Test full sliding-window caching and background prompt preparation on selected Glimmer next. Keep memory-pressure unloading. For a fast cold path, use deterministic answers where available and evaluate the small model for constrained routing with independently verifiable outputs. Keep unknown requests on Glimmer. The [dense Glimmer model](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) and the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) have separate costs for loading, evaluating the prompt and decoding. Speculative decoding deserves a separate long-answer trial. It cannot remove the initial load.
 
 The [Liquid GGUF](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF) was verified against SHA-256 `b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5`. The Qwen file was verified against `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031`. Both were temporary. These are native timing probes. CodeVetter has no performance adapter for the local model server.
+
+## Same-model follow-up — can Glimmer answer before speech ends?
+
+[Experiment 328](https://github.com/PostTrainLLM/posttrainllm/issues/328) keeps the same Glimmer 1.5 30B weights, quantization and Mac. No teacher, smaller model, training, new data or external inference was used. [Pace f3a2f3e](https://github.com/HeyPace/pace/commit/f3a2f3e) primes the prompt using one discarded token. It starts generating text locally after a keyboard voice draft stays unchanged for 120 ms. An unchanged draft can still be incomplete. Only the final route can use an answer and only once, on an exact match within the same capture and server instance. Edited input loses the provisional result.
+
+| Native test observation | Elapsed |
+| --- | ---: |
+| Start server and prepare shared prompt | 7,175 ms |
+| First complete answer after preparation | 236 ms |
+| Median of the original six complete warm answers | 284 ms |
+| Three synthetic matching drafts, final confirmation to accepted answer | 0.160 / 0.164 / 0.386 ms |
+| Same three drafts, initial partial to accepted answer | 470 / 465 / 466 ms |
+| Full structured Music plan, no execution | 31.3 s |
+
+The original six warm answers at [ba065dd](https://github.com/HeyPace/pace/commit/ba065dd) took a median 877 ms. These are distinct native runs under different system load. The paired server comparison above isolates cache behavior more closely. The overlap probes simulated a 450 ms lead using France, Portugal and Italy questions. They measured the planner handoff and bypassed the microphone, speech recognition, final intent classification, UI and speech output. The result is conditional on a usable partial. It cannot establish a real hit rate or a general 100× speedup.
+
+On a repeat run at `8375482`, startup preparation took 5,748 ms, the first prepared answer took 234 ms, and the six warm answers took a median 241 ms. The three post-confirmation waits were 0.172, 0.169 and 0.272 ms. The full partial-to-answer intervals were 455, 471 and 465 ms. Both runs used the same synthetic lead.
+
+### Replay the timing assumptions
+
+From the PostTrainLLM root, run the offline report and tests with Python 3. The trace in `docs/research/data/glimmer-overlap-m5pro.txt` contains only timing rows in seconds. The same script accepts a single captured Pace test log. It ignores response text and rejects missing or combined runs.
+
+```sh
+python3 scripts/bench/glimmer_overlap.py docs/research/data/glimmer-overlap-m5pro.txt
+python3 -m unittest discover -s scripts/bench -p test_glimmer_overlap.py
+```
+
+For an exact match, subtract the lead after debounce from the measured generation time and floor the result at zero. A correction earns no credit. Cancellation, queueing and extra GPU work may increase the actual cost of a miss. With a 300 ms lead, only one of six sample durations fits a 25 ms residual budget. At 450 ms, four fit. At 900 ms, all six fit. These are projections excluding handoff overhead, separate from the three measured handoffs above.
+
+In a separate loopback sleep probe we shortened the idle timeout to three **seconds** to reproduce unloading. A fresh request after sleep took 2,265 ms. On the next wake, synthetic preparation took 2,113 ms and the question after it took 301 ms. The two prompts differed. This demonstrates where the waiting happens. The [follow-up policy](https://github.com/HeyPace/pace/commit/8375482) starts preparation on interactive chat open or push-to-talk and keeps the model for 15 idle minutes on Macs with at least 48 GiB, three elsewhere. This supersedes the three-minute recommendation above. The tradeoff is longer residency of roughly 16 GiB, with pressure handling still active.
+
+**Decision.** Keep shared prompt preparation and exact-match overlap for the local preview. Reject a blanket 25 ms claim. A realistic next test needs partial revision frequency, finalization timing, cancellation cost and end-of-speech to first audible word, tracked without storing transcripts. Record hits, misses and cold starts separately. A missed draft must never produce speech, an action or a conversation entry.
