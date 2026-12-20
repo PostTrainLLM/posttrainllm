@@ -627,6 +627,7 @@ publicMarkdownSources["/inference"] = literalFragment(
 );
 
 import leaderboardSource from "../pages/leaderboard.astro?raw";
+import { browserPlayable } from "../gallery-schema";
 import gallery from "../../public/gallery/manifest.json";
 import { BENCHES } from "./leaderboard-content.mjs";
 const benchId = "tinystories-ppl";
@@ -659,7 +660,12 @@ const leaderboardTable = markdownTable(
     formatParams(model.paramCount),
     model.benchmarks[benchId].toFixed(model.benchmarks[benchId] < 10 ? 3 : 1),
     formatDuration(model.trainWallMs),
-    markdownLink("try", `/playground?gallery=${encodeURIComponent(model.id)}`),
+    browserPlayable(model)
+      ? markdownLink(
+          "try",
+          `/playground?gallery=${encodeURIComponent(model.id)}`,
+        )
+      : "Scores only",
   ]),
 );
 const leaderboardMarkup = leaderboardSource

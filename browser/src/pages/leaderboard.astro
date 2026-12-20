@@ -1,19 +1,22 @@
 ---
 import { BENCHES } from "../data/leaderboard-content.mjs";
+import { browserPlayable } from "../gallery-schema";
+import gallery from "../../public/gallery/manifest.json";
 import Default from "../layouts/Default.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 
+const playableIds = gallery.models.filter(browserPlayable).map((m) => m.id);
 const layoutProps = {
   title: "posttrainllm — leaderboard",
   description:
-    "Browser-trained, browser-runnable LLMs ranked on small benchmarks. Pareto views by params and by training compute.",
+    "Compare small models trained in the browser or on a Mac. Try the bundled checkpoints in the playground.",
   ogType: "website" as const,
   ogTitle: "posttrainllm leaderboard",
   ogDescription:
-    "Train an LLM in your browser tab. Submit it. See how it ranks against the gallery models and the community.",
+    "Compare benchmark scores and try the five bundled models in your browser.",
   twitterTitle: "posttrainllm leaderboard",
   twitterDescription:
-    "Train an LLM in your browser tab. Submit it. See how it ranks against the gallery models and the community.",
+    "Compare benchmark scores and try the five bundled models in your browser.",
   themeColor: "#0a0c0f",
 };
 
@@ -98,7 +101,20 @@ table.board td.params { font-family: monospace; color: var(--muted); }
 .cta-btn { background: var(--accent); color: #061915; padding: 10px 20px;
   font-weight: 600; font-size: 13px; border-radius: 6px; border: none;
   cursor: pointer; text-decoration: none; }
+.compact-stats { display: none; }
 .cta-btn:hover { background: #5af0cd; }
+@media (max-width: 760px) {
+  .wrap { padding: 32px 16px 80px; }
+  .nav, .tabs, .entry-name { flex-wrap: wrap; }
+  .tab { flex: 1 0 45%; padding: 12px 4px; }
+  .dl-links { width: 100%; margin: 12px 0; justify-content: flex-end; }
+  table.board th, table.board td { padding: 12px 4px; }
+  table.board td.rank { width: 20px; }
+  table.board tr > :nth-child(3), table.board tr > :nth-child(5) { display: none; }
+  .compact-stats { display: block; color: var(--muted); font: 11px/1.5 monospace; margin-top: 4px; }
+  .entry-name, .subline { overflow-wrap: anywhere; }
+  table.board a { display: inline-block; white-space: nowrap; padding: 12px 0; }
+}
 `;
 ---
 
@@ -149,23 +165,16 @@ table.board td.params { font-family: monospace; color: var(--muted); }
     </div>
 
     <div class="hero">
-      <h1>Tiny models, browser-trained, ranked.</h1>
+      <h1>Tiny model benchmarks</h1>
       <p class="sub">
-        This is the <strong>learning track</strong> — small byte-level GPTs you can
-        train from scratch <em>in a browser tab</em> and run instantly. It is not
-        the factory's specialist evals (those live under
-        <a href="/artifacts">specialists</a> and <a href="/docs/attempt-ledger"
-          >experiments</a
-        >). Each row is a <code>.tinygpt</code> checkpoint — hit <strong
-          >try →</strong
-        > to load it in the playground. Ranked by <strong
-          >TinyStories perplexity</strong
-        > (a 50-story holdout; lower is better); sort-6, reverse-16, and FineWeb tabs
-        below.
+        Select <strong>try →</strong> to load a model in the playground.
+        <strong>Scores only</strong> means the weights are unavailable here. For specialist
+        evaluations, see <a href="/artifacts">specialists</a> and
+        <a href="/docs/attempt-ledger">experiments</a>.
       </p>
     </div>
 
-    <h2>Browser-trained benchmark results</h2>
+    <h2>Benchmark results</h2>
     <div id="tabs" class="tabs">
       <button class="tab active" data-bench="tinystories-ppl"
         >TinyStories PPL</button
@@ -206,18 +215,14 @@ table.board td.params { font-family: monospace; color: var(--muted); }
 
     <div class="cta">
       <div class="cta-text">
-        <strong>Train one in your browser tab.</strong> Pick a corpus, hit Start,
-        wait minutes-not-days. When the model converges, hit "Download model" — you
-        get a <code>.tinygpt</code> file. The gallery cards above are all browser-trained
-        9.6M-param models; a sort-6 / reverse-16 model can be 100× smaller and beat
-        them. Submission flow ships next — for now, open a PR adding your model to
-        <code>data/gallery/</code> and we'll score it.
+        <strong>Train a model in your browser.</strong> Pick a corpus and select Start.
+        Use Download model to save a <code>.tinygpt</code> checkpoint.
       </div>
       <a href="/playground" class="cta-btn">Train one →</a>
     </div>
   </main>
 
-  <script type="module" is:inline define:vars={{ BENCHES }}>
+  <script type="module" is:inline define:vars={{ BENCHES, playableIds }}>
     // Tiny client-side renderer — reads /gallery/manifest.json and groups
     // by benchmark id. The board updates when a different benchmark tab is
     // clicked. Single file, ~80 lines, no framework — same monastic style
@@ -313,6 +318,11 @@ table.board td.params { font-family: monospace; color: var(--muted); }
             browser +
             "</span>" +
             subline +
+            '<span class="compact-stats">' +
+            params +
+            " params · Train " +
+            wall +
+            "</span>" +
             "</td>" +
             '<td class="params">' +
             params +
@@ -323,9 +333,11 @@ table.board td.params { font-family: monospace; color: var(--muted); }
             '<td class="params">' +
             wall +
             "</td>" +
-            '<td><a href="/playground?gallery=' +
-            encodeURIComponent(m.id) +
-            '">try →</a></td>' +
+            (playableIds.includes(m.id)
+              ? '<td><a href="/playground?gallery=' +
+                encodeURIComponent(m.id) +
+                '">try →</a></td>'
+              : '<td class="params">Scores only</td>') +
             "</tr>"
           );
         })
