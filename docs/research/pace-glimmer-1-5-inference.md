@@ -89,3 +89,40 @@ The stop validation run exposed a further limitation. The direct answers succeed
 The focused suite at `ba065dd` passed 174 tests with no skips. It includes real local inference, a fixture that supplies a malformed launch followed by a correct one, a two-attempt failure test, and simulated memory pressure. The live Music plan took 29.824 s and parsed to one launch without executing it. The final warm median was 0.877 s for complete short answers. The signed app started on the test Mac. Native UI automation was unavailable for the final typed-chat check. The timing table measures the planner in the test host.
 
 **Decision.** Keep direct answers for bounded questions and retain the standard local path elsewhere. Preload only after a user selects the model. Keep the three-minute sleep timer. The slow structured turn remains a separate bottleneck. A broader rollout of direct generation would need paired task-quality checks on ambiguous questions, multi-turn references and action plans, plus measurements from end of speech to first audible response.
+
+## Follow-up — can Pace reach 100×?
+
+The original equal-cap chat median of 2,478.5 ms gives a **24.785 ms first-visible-text target**. This is a server metric. Pace withholds short answers until validation, so complete text matters more for speech. These follow-up measurements used temporary llama.cpp processes on the same Mac. The installed app and model selection stayed unchanged.
+
+### Repeat the original comparison with a smaller model
+
+Use the same six questions in the same order, Italy as warmup, the original short system prompt, temperature zero, streaming chat completions, a 256-token limit, and one slot. Start the timer before the local HTTP request and record first nonblank content and stream completion. Run Liquid, Glimmer, Glimmer, Liquid in separate processes. Glimmer used the original low-effort settings. Liquid used a 2,048-token context, disabled thinking and skipped server warmup. Each row pools twelve warm requests. The prompts were synthetic and no personal data was sent.
+
+| Local server | First text median | Complete median | First complete answer after starting a new process |
+| --- | ---: | ---: | ---: |
+| Glimmer 1.5 30B, regular chat | 2,585.80 ms | 2,669.67 ms | 3,455 / 3,532 ms |
+| Liquid LFM2.5 1.2B Instruct Q4_K_M | 21.69 ms | 26.60 ms | 215 / 200 ms |
+| Liquid, 16,384 context and default warmup, separate control | 21.76 ms | 26.87 ms | 242 / 239 ms |
+
+The first pair gives a 119.2× ratio of first-text medians and 100.4× for complete text. Versus the previously reported 208 ms direct Glimmer path, the 21.69 ms result is 9.6×. All six brief answers contained the expected result. This changes the model and serving configuration. It does not establish interchangeable capability. The 16K control used about 1 GiB resident at the end of the run.
+
+With Pace’s actual short-answer instructions, a model identity check, 16,384 context, an 80-token cap and server warmup disabled, Liquid measured **25.12 ms to first text and 61.52 ms to complete** on the same warm set. New-process first answers took **290 and 226 ms**. Startup timers began immediately after spawning the child and included readiness polling. These processes could reuse macOS file caches. The first Liquid run with a different one-sentence prompt took 560 ms. None of these observations measures a reboot, a guaranteed upper bound, a Swift turn or audible speech.
+
+**Quality veto.** In a wider smoke check with the Pace instructions, Liquid twice answered carbon for atomic number eight and repeated a question about Australia's capital. With the short prompt it returned 90 minutes for two and a half hours. [Qwen3 0.6B Q8](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) was faster still but named the Atlantic as the largest ocean in a sentence-length check. These are counterexamples, not accuracy scores. Keep deterministic arithmetic and action authorization outside the model. Do not use either small model as an unchecked factual fallback.
+
+### Preserve Glimmer and reuse the prompt
+
+Using the production short-answer instructions and the direct channel, compare two processes per configuration in candidate, stock, stock, candidate order. Include the authenticated model check and template call. Time first content over streaming as a diagnostic and drain to completion. Production buffers completed text. Exclude the same Italy warmup and pool the next six questions per process.
+
+| Configuration | First text | Complete | New tokens evaluated per prompt | End-of-run RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Current flags | 842.5 ms | 915 ms | 228–232 | 15.12 GiB |
+| Add `--swa-full --no-warmup` | 144.5 ms | 209.5 ms | 8–14 | 15.64 GiB |
+
+The full sliding-window cache alone also restored prefix reuse. Disabling warmup alone still processed the full prompt. The combination cut median completion time by 4.37× at a cost of about 528 MiB. It did not fix process startup. First answers took 2.14–2.40 s across both configurations with cached files, and the first stock launch of the investigation took 6.55 s.
+
+Two additional trials with `--swa-full` primed the actual template using an empty synthetic question and discarded the generated token. The first real question then completed in 200 and 222 ms **after** 5.60 and 1.88 seconds of background setup. That moves work earlier. The work still has to happen. The three-minute sleep policy can bring it back.
+
+**Recommendation.** Test full sliding-window caching and background prompt preparation on selected Glimmer next. Keep memory-pressure unloading. For a fast cold path, use deterministic answers where available and evaluate the small model for constrained routing with independently verifiable outputs. Keep unknown requests on Glimmer. The [dense Glimmer model](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) and the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) have separate costs for loading, evaluating the prompt and decoding. Speculative decoding deserves a separate long-answer trial. It cannot remove the initial load.
+
+The [Liquid GGUF](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF) was verified against SHA-256 `b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5`. The Qwen file was verified against `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031`. Both were temporary. These are native timing probes. CodeVetter has no performance adapter for the local model server.
