@@ -57,3 +57,43 @@ describe("App Health browser analytics", () => {
     expect(browserLogger).toContain("appHealth.track(name)");
   });
 });
+
+it("counts only the first leaderboard Try without recording text or model details", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const events: string[][] = [];
+  let click: (event: unknown) => void = () => {
+    throw Error("missing listener");
+  };
+  const board = {
+    contains: () => true,
+    addEventListener: (_: string, fn: typeof click) => {
+      click = fn;
+    },
+  };
+  const win = {
+    appHealth: { track: (...args: string[]) => events.push(args) },
+    addEventListener() {},
+  };
+  const doc = {
+    getElementById: (id: string) => (id === "boardBody" ? board : null),
+    addEventListener() {},
+  };
+  runInNewContext(browserLogger, {
+    window: win,
+    document: doc,
+    location: { pathname: "/leaderboard" },
+  });
+  const target = {
+    closest: (selector: string) => (selector.includes("gallery=") ? {} : null),
+  };
+  click({ target, defaultPrevented: true });
+  click({ target: { closest: () => null } });
+  expect(events).toHaveLength(0);
+  for (let i = 0; i < 10; i++) click({ target, button: 0 });
+  expect(events).toEqual([["leaderboard_try_clicked"]]);
+  const playground = await readFile(
+    new URL("../pages/playground.astro", import.meta.url),
+    "utf8",
+  );
+  expect(playground).toContain("<Default {...layoutProps} telemetry={false}>");
+});

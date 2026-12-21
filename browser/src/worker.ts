@@ -100,7 +100,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       void doSample(msg.prompt, msg.tokens, msg.temperature);
       break;
     case "restore":
-      void doRestore(msg.state, msg.config, msg.corpus);
+      void doRestore(msg.state, msg.config, msg.corpus, msg.galleryRequest);
       break;
     case "inspect":
       void doInspect(msg.prompt, msg.topK);
@@ -779,6 +779,7 @@ async function doRestore(
   state: ArrayBuffer,
   cfg: RunConfig,
   corpus?: string,
+  galleryRequest?: number,
 ): Promise<void> {
   try {
     // Try WebGPU first if the saved file was a WebGPU run.
@@ -806,7 +807,7 @@ async function doRestore(
         lastCfg = cfg;
         lastTokens = corpus ? encode(corpus) : null;
         lastStep = gpuModel.step();
-        post({ type: "restored" });
+        post({ type: "restored", galleryRequest });
         post({
           type: "status",
           message: "restored on WebGPU — warming up inference pipelines…",
@@ -848,7 +849,7 @@ async function doRestore(
     lastTokens = corpus ? encode(corpus) : null;
     if (lastTokens) model.setData(lastTokens, 0.9);
     lastStep = model.step();
-    post({ type: "restored" });
+    post({ type: "restored", galleryRequest });
     post({
       type: "status",
       message:
@@ -857,6 +858,7 @@ async function doRestore(
   } catch (err) {
     post({
       type: "error",
+      galleryRequest,
       message: err instanceof Error ? err.message : String(err),
     });
   }

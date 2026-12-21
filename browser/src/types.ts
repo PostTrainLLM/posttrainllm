@@ -58,7 +58,13 @@ export type ToWorker =
   | { type: "resume" }
   | { type: "sample"; prompt: string; tokens: number; temperature: number }
   | { type: "stop" }
-  | { type: "restore"; state: ArrayBuffer; config: RunConfig; corpus?: string }
+  | {
+      type: "restore";
+      galleryRequest?: number;
+      state: ArrayBuffer;
+      config: RunConfig;
+      corpus?: string;
+    }
   // "Watch the model think" — single introspection forward over `prompt`.
   // Returns top-K next-token probabilities per position + last-layer attention.
   | { type: "inspect"; prompt: Uint8Array; topK: number }
@@ -158,9 +164,9 @@ export type FromWorker =
       totalMs: number;
     }
   | { type: "checkpoint"; state: ArrayBuffer } // serialized model state for OPFS
-  | { type: "restored" } // a saved model was reloaded into the worker
+  | { type: "restored"; galleryRequest?: number } // a saved model was reloaded into the worker
   | { type: "done"; reason: "finished" | "stopped" }
-  | { type: "error"; message: string }
+  | { type: "error"; galleryRequest?: number; message: string }
   | { type: "inspect"; result: InspectResult }
   // Updates the capability pills with paths discovered post-device-init:
   // f16Storage is set once GpuModel.prepareForInference() returns true

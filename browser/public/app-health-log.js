@@ -95,6 +95,26 @@
     submit().then(navigate, navigate);
   }
 
+  // Measure intent once per leaderboard visit. The playground stays local.
+  var board = document.getElementById("boardBody");
+  if (board && location.pathname === "/leaderboard") {
+    var triedModel = false;
+    board.addEventListener("click", function (e) {
+      if (triedModel || e.defaultPrevented) return;
+      var link = e.target.closest?.('a[href^="/playground?gallery="]');
+      if (!link || !board.contains(link)) return;
+      var tracker = window.appHealth;
+      if (typeof tracker?.track !== "function") return;
+      triedModel = true;
+      try {
+        tracker.track("leaderboard_try_clicked");
+        handoff(e, link, tracker);
+      } catch (_) {
+        // Navigation must work without analytics.
+      }
+    });
+  }
+
   // The generic click logger includes text. Keep answers and evidence URLs
   // out of logs and emit only the first interaction of each kind per page.
   var modelCheck = document.getElementById("model-check");
