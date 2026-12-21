@@ -103,9 +103,10 @@ export class LossChart {
     const p = this.points[idx];
     if (!p) return;
     const trainBits = (p.trainLoss / Math.log(2)).toFixed(2);
-    const valBit = p.valLoss != null
-      ? `<span class="tip-val">val ${p.valLoss.toFixed(3)}</span>`
-      : "";
+    const valBit =
+      p.valLoss != null
+        ? `<span class="tip-val">val ${p.valLoss.toFixed(3)}</span>`
+        : "";
     this.tooltip.innerHTML = `
       <div class="tip-step">step ${p.step}</div>
       <div class="tip-train">train ${p.trainLoss.toFixed(3)} <span class="tip-bits">${trainBits} bits</span></div>
@@ -217,7 +218,9 @@ export class LossChart {
     const targetMax = this.maxStepHint || lastStep;
     const liveTraining = firstStep <= Math.max(1, targetMax * 0.05);
     const minStep = liveTraining ? 0 : firstStep;
-    const maxStep = liveTraining ? Math.max(1, targetMax) : Math.max(firstStep + 1, lastStep);
+    const maxStep = liveTraining
+      ? Math.max(1, targetMax)
+      : Math.max(firstStep + 1, lastStep);
     const xSpan = Math.max(1, maxStep - minStep);
 
     // --- Y range -----------------------------------------------------
@@ -227,20 +230,26 @@ export class LossChart {
     // the chart's Y range and makes the descended-loss curve look squished
     // against the bottom edge. Threshold: include the baseline only when
     // data reaches at least 60% of it.
-    let dataMax = 0, dataMin = Infinity;
+    let dataMax = 0,
+      dataMin = Infinity;
     for (const p of this.points) {
       dataMax = Math.max(dataMax, p.trainLoss, p.valLoss ?? 0);
       dataMin = Math.min(dataMin, p.trainLoss, p.valLoss ?? p.trainLoss);
     }
     const includeBaseline = dataMax >= LN_256 * 0.6;
-    let maxLoss = (includeBaseline ? Math.max(dataMax, LN_256) : dataMax) * 1.12;
+    let maxLoss =
+      (includeBaseline ? Math.max(dataMax, LN_256) : dataMax) * 1.12;
     // Lower bound: 0 when data spans most of the range, dataMin-padded
     // otherwise so a tight clump near 0.9 doesn't get visually crushed.
-    const minLoss = dataMin < dataMax * 0.4 ? 0 : Math.max(0, dataMin - (dataMax - dataMin) * 0.4);
+    const minLoss =
+      dataMin < dataMax * 0.4
+        ? 0
+        : Math.max(0, dataMin - (dataMax - dataMin) * 0.4);
     const lossSpan = Math.max(0.01, maxLoss - minLoss);
 
     const x = (step: number) => pad.l + ((step - minStep) / xSpan) * plotW;
-    const y = (loss: number) => pad.t + (1 - (loss - minLoss) / lossSpan) * plotH;
+    const y = (loss: number) =>
+      pad.t + (1 - (loss - minLoss) / lossSpan) * plotH;
 
     this.drawGrid(pad, plotW, plotH, maxLoss, y);
 
@@ -259,7 +268,11 @@ export class LossChart {
       ctx.restore();
       ctx.fillStyle = COLOR_BASELINE;
       ctx.font = "10px ui-monospace, monospace";
-      ctx.fillText("random  ln(256) = 5.55", pad.l + plotW - 132, y(LN_256) - 4);
+      ctx.fillText(
+        "random  ln(256) = 5.55",
+        pad.l + plotW - 132,
+        y(LN_256) - 4,
+      );
     }
 
     // Quality threshold bands — tells the user what each loss level actually
@@ -282,7 +295,11 @@ export class LossChart {
     // Loss = 2.0 — words start forming below this line.
     drawThreshold(2.0, "rgba(245, 208, 74, 0.65)", "loss 2.0  ↓ words form");
     // Loss = 1.5 — grammar emerges below this line.
-    drawThreshold(1.5, "rgba(72, 229, 194, 0.7)", "loss 1.5  ↓ grammar emerges");
+    drawThreshold(
+      1.5,
+      "rgba(72, 229, 194, 0.7)",
+      "loss 1.5  ↓ grammar emerges",
+    );
 
     // Train: filled gradient area + line.
     this.drawTrainArea(x, y, pad, plotH);
@@ -383,7 +400,8 @@ export class LossChart {
       const loss = 1.4 + (5.55 - 1.4) * Math.exp(-3.2 * t);
       const px = pad.l + t * plotW;
       const py = y(loss);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
     ctx.stroke();
     ctx.restore();
@@ -413,10 +431,18 @@ export class LossChart {
     ctx.fillStyle = "rgba(231, 232, 234, 0.7)";
     ctx.font = "500 13px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("loss curve appears here once training begins", W / 2, H / 2 - 4);
+    ctx.fillText(
+      "loss curve appears here once training begins",
+      W / 2,
+      H / 2 - 4,
+    );
     ctx.font = "11px ui-monospace, monospace";
     ctx.fillStyle = COLOR_AXIS_TEXT;
-    ctx.fillText("starts near 5.55 — falls toward 1.5 as the model learns", W / 2, H / 2 + 16);
+    ctx.fillText(
+      "starts near 5.55 — falls toward 1.5 as the model learns",
+      W / 2,
+      H / 2 + 16,
+    );
     ctx.textAlign = "left";
   }
 
@@ -461,8 +487,10 @@ export class LossChart {
     for (const p of this.points) {
       const px = x(p.step);
       const py = y(p.trainLoss);
-      if (!started) { ctx.moveTo(px, py); started = true; }
-      else ctx.lineTo(px, py);
+      if (!started) {
+        ctx.moveTo(px, py);
+        started = true;
+      } else ctx.lineTo(px, py);
     }
     // close the path down to the x-axis baseline.
     const lastX = x(this.points[this.points.length - 1].step);
@@ -495,7 +523,10 @@ export class LossChart {
       const px = x(p.step);
       const py = y(value);
       if (started) ctx.lineTo(px, py);
-      else { ctx.moveTo(px, py); started = true; }
+      else {
+        ctx.moveTo(px, py);
+        started = true;
+      }
     }
     ctx.stroke();
     ctx.restore();
