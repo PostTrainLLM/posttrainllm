@@ -15,6 +15,7 @@ import {
 } from "../../webgpu/kernels";
 import { TinyGptBackend, usingMemory64 } from "./backend";
 import { HF_CATALOG, HfFetchError, fetchHfText } from "./datasets";
+import { restoreGallery } from "./gallery-restore";
 import { browserPlayable, galleryEntry } from "./gallery-schema";
 import { LossChart } from "./charts";
 import { offerKitchenBatch } from "./kitchen/trainer-import";
@@ -2145,7 +2146,11 @@ function encodeSafetensorsFile(config: RunConfig, state: ArrayBuffer): Blob {
   );
 }
 
-async function loadModelFromFile(file: File, label = file.name): Promise<void> {
+async function loadModelFromFile(
+  file: File,
+  label = file.name,
+  gallerySignal?: AbortSignal,
+): Promise<void> {
   setModelStatus(`loading ${label}…`);
   try {
     const { config, state, header } = await decodeModelFile(file);
@@ -2239,10 +2244,17 @@ async function loadModelFromFile(file: File, label = file.name): Promise<void> {
     els.downloadModel.disabled = false;
     els.downloadSafetensors.disabled = false;
     els.continueBtn.disabled = !meta.corpus;
-    worker.postMessage(
-      { type: "restore", state, config, corpus: meta.corpus },
-      [state],
-    );
+    const request = {
+      type: "restore" as const,
+      state,
+      config,
+      corpus: meta.corpus,
+    };
+    if (gallerySignal) {
+      await restoreGallery(worker, request, gallerySignal);
+    } else {
+      worker.postMessage(request, [state]);
+    }
     if (!els.modelStatus.classList.contains("ok")) {
       setModelStatus(
         meta.corpus
@@ -4608,7 +4620,8 @@ async function loadGalleryCard(
     const file = new File([bytes as Uint8Array<ArrayBuffer>], pickedFile, {
       type: "application/octet-stream",
     });
-    await loadModelFromFile(file, `${m.name} (gallery)`);
+    await loadModelFromFile(file, `${m.name} (gallery)`, signal);
+    if (signal.aborted || !dialog.open || !card.isConnected) return;
     // Surface the loaded model's GPU footprint as a live pill in the
     // capability cluster — answers "how much of my GPU is being used".
     if (m.paramCount) setGpuMemPill(m.paramCount);
@@ -4630,23 +4643,12 @@ async function loadGalleryCard(
     // Keep the banner visible; user explicitly asked for the gallery to
     // stay reachable from Setup after loading a model.
     // Take the user straight to the Watch & sample screen and focus Generate.
-    // Worker's "restored" message lands a tick after loadModelFromFile resolves.
     (window as unknown as { __tgGoToWatch?: () => void }).__tgGoToWatch?.();
-    const tryFocus = (attempts: number) => {
-      const sample = document.getElementById(
-        "sample",
-      ) as HTMLButtonElement | null;
-      if (sample && !sample.disabled) {
-        setOutput(
-          "Model ready. Choose Generate to continue the starting text.",
-          true,
-        );
-        sample.focus();
-        return;
-      }
-      if (attempts > 0) setTimeout(() => tryFocus(attempts - 1), 50);
-    };
-    tryFocus(20);
+    setOutput(
+      "Model ready. Choose Generate to continue the starting text.",
+      true,
+    );
+    els.sample.focus();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (sampleSlot) sampleSlot.textContent = originalSample;
