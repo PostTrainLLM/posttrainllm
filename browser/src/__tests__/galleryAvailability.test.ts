@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import gallery from "../../public/gallery/manifest.json";
-import { browserPlayable } from "../gallery-schema";
+import { browserPlayable, galleryEntry } from "../gallery-schema";
 
 describe("published gallery", () => {
   it("keeps the Mac benchmark visible without advertising a download", () => {
@@ -24,4 +24,26 @@ describe("published gallery", () => {
       expect(statSync(file).size).toBeGreaterThan(0);
     }
   });
+});
+
+describe("playground first visit", () => {
+  it.each(["tinystories", "flagship-huge", "unknown"])(
+    "opens the gallery without a second dialog for %s",
+    (id) => {
+      expect(galleryEntry("?gallery=" + id, false)).toEqual({
+        wantedId: id,
+        showWelcome: false,
+      });
+    },
+  );
+  it.each(["", "?gallery=", "?gallery=%20", "?autoSave=1"])(
+    "preserves normal tour behavior for %s",
+    (search) => {
+      expect(galleryEntry(search, false)).toEqual({
+        wantedId: null,
+        showWelcome: true,
+      });
+      expect(galleryEntry(search, true).showWelcome).toBe(false);
+    },
+  );
 });
