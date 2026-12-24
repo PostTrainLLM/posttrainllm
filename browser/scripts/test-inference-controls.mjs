@@ -12,6 +12,7 @@ const dist = resolve(import.meta.dirname, "../dist");
 const runtime = `
 window.fixture ??= { loads: [], runs: [], disposed: [] };
 let initialProxy;
+let initializationFailed = false;
 
 export const env = { backends: { onnx: { wasm: {} } } };
 export class TextStreamer {
@@ -27,7 +28,11 @@ export async function pipeline(task, id, options) {
   const load = { task, id, device: options.device, dtype: options.dtype, proxy: env.backends.onnx.wasm.proxy, progress: options.progress_callback };
   window.fixture.loads.push(load);
   options.progress_callback({ status: 'progress', loaded: 1, total: 2, file: 'model.onnx' });
-  if (id === 'fixture/fail') throw new Error('controlled load failure');
+  if (initializationFailed) throw new Error('cached initialization failure');
+  if (id === 'fixture/fail') {
+    initializationFailed = true;
+    throw new Error('controlled load failure');
+  }
   await new Promise(resolve => { load.finish = resolve; });
   const generator = async (messages, options) => {
     const run = { id, messages, options };
@@ -286,6 +291,12 @@ async function verifyDeviceSwitch(page) {
   await page.locator("#device").selectOption("wasm");
   await page.locator("#load").click();
   await finishLoad(page, 4);
+  const selected = await page.locator("#model").inputValue();
+  await page.locator("#customWrap summary").click();
+  await page.waitForFunction(() => document.querySelector("#customWrap").open);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator("#model").inputValue(), selected);
+  assert.equal(await page.locator("#gen").isDisabled(), false);
   assert.match(await page.locator("#loadStatus").textContent(), /on WASM/);
   assert.deepEqual(
     await page.evaluate(() =>

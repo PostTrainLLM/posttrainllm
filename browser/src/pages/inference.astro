@@ -216,6 +216,10 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     type ModelSelection = { id: string; dtype: string; device: string };
     type Generation = { stopped: boolean; criteria: any };
 
+    // A rejected ONNX initialization promise stays cached in its module.
+    // Bound fresh module instances per device because imports cannot be unloaded.
+    const runtimeAttempts = new Map<string, number>();
+    const maxRuntimeAttempts = 3;
     let generator: any = null;
     let loadedSelection: ModelSelection | null = null;
     let TextStreamer: any = null;
@@ -295,7 +299,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       selectionChanged();
     });
     customWrap.addEventListener("toggle", () => {
-      if (!customWrap.open || modelSel.value === "__custom__") return;
+      if (!customWrap.open || loadedSelection || modelSel.value === "__custom__") return;
       if (isBusy()) {
         customWrap.open = false;
         return;
@@ -319,6 +323,11 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         );
         return;
       }
+      const attempt = runtimeAttempts.get(device) ?? 0;
+      if (attempt >= maxRuntimeAttempts) {
+        setLoadStatus("Reload this page to retry on this device.", true);
+        return;
+      }
       const request = Symbol("load");
       loadingRequest = request;
       loadedSelection = null;
@@ -332,7 +341,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         if (previous) await previous.dispose();
         // ONNX Runtime initializes its proxy mode once per module instance.
         // Keep each device in its own module without changing the HTTP asset.
-        const runtimeUrl = `${TX}#${device}`;
+        const runtimeUrl = `${TX}#${device}-${attempt}`;
         const {
           pipeline,
           TextStreamer: TS,
@@ -371,9 +380,12 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       } catch (e: any) {
         loadingRequest = null;
         generator = null;
+        runtimeAttempts.set(device, attempt + 1);
         loadBar.style.width = "0%";
         setLoadStatus(
-          `Load failed: ${e?.message ?? e}. (If it's a CORS/COEP error, the model couldn't be fetched cross-origin.)`,
+          attempt + 1 >= maxRuntimeAttempts
+            ? `Load failed: ${e?.message ?? e}. Reload this page to retry on this device.`
+            : `Load failed: ${e?.message ?? e}. Check the model ID and network, then retry.`,
           true,
         );
       } finally {
