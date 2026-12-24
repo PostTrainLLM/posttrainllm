@@ -30,6 +30,10 @@ export async function pipeline(task, id, options) {
   options.progress_callback({ status: 'progress', loaded: 1, total: 2, file: 'model.onnx' });
   if (initializationFailed) throw new Error('cached WASM initialization failure');
   if (id === 'fixture/typo') throw new Error('Could not locate file');
+  if (id === 'fixture/abort') {
+    initializationFailed = true;
+    throw new WebAssembly.RuntimeError('Aborted(out of memory)');
+  }
   if (id === 'fixture/fail') {
     initializationFailed = true;
     throw new Error("Can't create a session. ERROR_CODE: 1, ERROR_MESSAGE: bad model");
@@ -345,6 +349,13 @@ async function verifyBoundedRetries(page) {
   await page.locator("#device").selectOption("webgpu");
   await page.locator("#load").click();
   await finishLoad(page, 12);
+  await page.locator("#customId").fill("fixture/abort");
+  await page.locator("#load").click();
+  await page.waitForFunction(() => !document.querySelector("#load").disabled);
+  assert.match(await page.locator("#loadStatus").textContent(), /Aborted/);
+  await page.locator("#customId").fill("fixture/valid");
+  await page.locator("#load").click();
+  await finishLoad(page, 14);
   assert.match(await page.locator("#loadStatus").textContent(), /on WEBGPU/);
 }
 
