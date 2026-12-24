@@ -32,7 +32,7 @@ export async function pipeline(task, id, options) {
   if (id === 'fixture/typo') throw new Error('Could not locate file');
   if (id === 'fixture/fail') {
     initializationFailed = true;
-    throw new Error('controlled load failure: WASM initialization');
+    throw new Error("Can't create a session. ERROR_CODE: 1, ERROR_MESSAGE: bad model");
   }
   await new Promise(resolve => { load.finish = resolve; });
   const generator = async (messages, options) => {
@@ -259,7 +259,7 @@ async function verifyInvalidationAndFailures(page) {
   await page.locator("#load").click();
   await page.waitForFunction(() => !document.querySelector("#load").disabled);
   const failure = await page.locator("#loadStatus").textContent();
-  assert.match(failure, /Load failed: controlled load failure/);
+  assert.match(failure, /Load failed: Can't create a session/);
   await lateProgress(page, 1);
   assert.equal(await page.locator("#loadStatus").textContent(), failure);
   assert.equal(await page.locator("#gen").isDisabled(), true);
@@ -295,7 +295,12 @@ async function verifyDeviceSwitch(page) {
   const selected = await page.locator("#model").inputValue();
   await page.locator("#customWrap summary").click();
   await page.waitForFunction(() => document.querySelector("#customWrap").open);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   assert.equal(await page.locator("#model").inputValue(), selected);
   assert.equal(await page.locator("#gen").isDisabled(), false);
   assert.match(await page.locator("#loadStatus").textContent(), /on WASM/);
@@ -319,7 +324,10 @@ async function verifyBoundedRetries(page) {
     await page.locator("#customId").fill("fixture/typo");
     await page.locator("#load").click();
     await page.waitForFunction(() => !document.querySelector("#load").disabled);
-    assert.match(await page.locator("#loadStatus").textContent(), /Could not locate file/);
+    assert.match(
+      await page.locator("#loadStatus").textContent(),
+      /Could not locate file/,
+    );
   }
   await page.locator("#customId").fill("fixture/valid");
   await page.locator("#load").click();
@@ -329,7 +337,10 @@ async function verifyBoundedRetries(page) {
     await page.locator("#load").click();
     await page.waitForFunction(() => !document.querySelector("#load").disabled);
   }
-  assert.match(await page.locator("#loadStatus").textContent(), /Reload this page/);
+  assert.match(
+    await page.locator("#loadStatus").textContent(),
+    /Reload this page/,
+  );
   await page.locator("#customId").fill("fixture/valid");
   await page.locator("#device").selectOption("webgpu");
   await page.locator("#load").click();
