@@ -67,7 +67,12 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     <div class="panel">
       <label for="model">Model</label>
       <div class="row">
-        <select id="model">
+        <select
+          id="model"
+          class="ph-no-capture"
+          data-ph-no-capture
+          data-clarity-mask="true"
+        >
           {
             CURATED.map((m) => (
               <option value={m.id} data-dtype={m.dtype}>
@@ -92,8 +97,18 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         <div style="margin-top:10px">
           <input
             id="customId"
+            class="ph-no-capture"
+            data-ph-no-capture
+            data-clarity-mask="true"
             placeholder="e.g. onnx-community/gemma-3-1b-it-ONNX"
           />
+          <button
+            type="button"
+            id="useCustom"
+            class="ghost"
+            style="margin-top:8px"
+            hidden>Use this model ID</button
+          >
           <p class="note">
             Must be a repo with an <code>onnx/</code> folder (transformers.js format).
             Browse <a
@@ -107,15 +122,24 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       </details>
       <div style="margin-top:14px">
         <button id="load">Load model</button>
-        <span class="status" id="loadStatus"></span>
+        <span
+          class="status ph-no-capture"
+          id="loadStatus"
+          data-ph-no-capture
+          data-clarity-mask="true"
+          role="status"></span>
         <div class="bar"><i id="loadBar"></i></div>
       </div>
     </div>
 
     <div class="panel">
       <label for="prompt">Prompt</label>
-      <textarea id="prompt" placeholder="Ask anything…"
-        >List three uses for a paperclip.</textarea
+      <textarea
+        id="prompt"
+        class="ph-no-capture"
+        data-ph-no-capture
+        data-clarity-mask="true"
+        placeholder="Ask anything…">List three uses for a paperclip.</textarea
       >
       <div class="row" style="margin-top:12px">
         <div>
@@ -144,9 +168,20 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       <div style="margin-top:14px;display:flex;gap:10px;align-items:center">
         <button id="gen" disabled>Generate</button>
         <button id="stop" class="ghost" disabled>Stop</button>
-        <span class="status" id="genStatus"></span>
+        <span
+          class="status ph-no-capture"
+          id="genStatus"
+          data-ph-no-capture
+          data-clarity-mask="true"
+          role="status"></span>
       </div>
-      <div id="out"></div>
+      <div
+        id="out"
+        class="ph-no-capture"
+        data-ph-no-capture
+        data-clarity-mask="true"
+      >
+      </div>
       <div class="meta">
         <span id="tps"></span>
         <span id="ttft"></span>
@@ -169,6 +204,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     const $ = (id: string) => document.getElementById(id)!;
     const modelSel = $("model") as HTMLSelectElement;
     const deviceSel = $("device") as HTMLSelectElement;
+    const useCustom = $("useCustom") as HTMLButtonElement;
     const customWrap = $("customWrap") as HTMLDetailsElement;
     const customId = $("customId") as HTMLInputElement;
     const loadBtn = $("load") as HTMLButtonElement;
@@ -181,55 +217,163 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     const tpsEl = $("tps");
     const ttftEl = $("ttft");
 
+    const promptInput = $("prompt") as HTMLTextAreaElement;
+    const tempInput = $("temp") as HTMLInputElement;
+    const maxTokensInput = $("maxtok") as HTMLInputElement;
+
+    type ModelSelection = { id: string; dtype: string; device: string };
+    type Generation = { stopped: boolean; criteria: any };
+
+    // A rejected ONNX initialization promise stays cached in its module.
+    // Bound fresh module instances per device because imports cannot be unloaded.
+    const runtimeAttempts = new Map<string, number>();
+    const maxRuntimeAttempts = 3;
     let generator: any = null;
+    let loadedSelection: ModelSelection | null = null;
     let TextStreamer: any = null;
-    let stopFlag = false;
+    let InterruptableStoppingCriteria: any = null;
+    let loadingRequest: symbol | null = null;
+    let activeRun: Generation | null = null;
 
     function setLoadStatus(msg: string, err = false) {
       loadStatus.textContent = msg;
       loadStatus.classList.toggle("err", err);
     }
-    function resolveModel(): { id: string; dtype: string } {
+    function resolveModel(): ModelSelection {
+      const device = deviceSel.value;
       if (modelSel.value === "__custom__") {
-        return { id: customId.value.trim(), dtype: "q4f16" };
+        return { id: customId.value.trim(), dtype: "q4f16", device };
       }
       const opt = modelSel.selectedOptions[0];
-      return { id: modelSel.value, dtype: opt?.dataset.dtype || "q4f16" };
+      return {
+        id: modelSel.value,
+        dtype: opt?.dataset.dtype || "q4f16",
+        device,
+      };
     }
-
+    function selectionMatches(selection: ModelSelection) {
+      const current = resolveModel();
+      return (
+        current.id === selection.id &&
+        current.dtype === selection.dtype &&
+        current.device === selection.device
+      );
+    }
+    function isBusy() {
+      return loadingRequest !== null || activeRun !== null;
+    }
+    function updateControls() {
+      const busy = isBusy();
+      useCustom.hidden =
+        !customId.value.trim() || modelSel.value === "__custom__";
+      useCustom.disabled = busy;
+      modelSel.disabled =
+        deviceSel.disabled =
+        customId.disabled =
+        loadBtn.disabled =
+          busy;
+      genBtn.disabled =
+        busy ||
+        !generator ||
+        !loadedSelection ||
+        !selectionMatches(loadedSelection);
+      stopBtn.disabled = !activeRun || activeRun.stopped;
+      promptInput.disabled =
+        tempInput.disabled =
+        maxTokensInput.disabled =
+          activeRun !== null;
+    }
+    function clearOutput() {
+      out.textContent = "";
+      tpsEl.textContent = "";
+      ttftEl.textContent = "";
+      genStatus.textContent = "";
+    }
+    function selectionChanged() {
+      if (isBusy()) return;
+      loadedSelection = null;
+      loadBar.style.width = "0%";
+      setLoadStatus(
+        generator ? "Selection changed — load the model again." : "",
+      );
+      clearOutput();
+      updateControls();
+    }
     modelSel.addEventListener("change", () => {
       customWrap.open = modelSel.value === "__custom__";
+      selectionChanged();
+    });
+    deviceSel.addEventListener("change", selectionChanged);
+    function selectCustomModel() {
+      if (isBusy()) return;
+      modelSel.value = "__custom__";
+      selectionChanged();
+    }
+    customId.addEventListener("input", selectCustomModel);
+    useCustom.addEventListener("click", selectCustomModel);
+    customWrap.addEventListener("toggle", () => {
+      if (
+        !customWrap.open ||
+        loadedSelection ||
+        modelSel.value === "__custom__"
+      )
+        return;
+      if (isBusy()) {
+        customWrap.open = false;
+        return;
+      }
+      modelSel.value = "__custom__";
+      selectionChanged();
     });
 
     loadBtn.addEventListener("click", async () => {
-      const { id, dtype } = resolveModel();
+      if (isBusy()) return;
+      const selection = resolveModel();
+      const { id, dtype, device } = selection;
       if (!id) {
         setLoadStatus("Enter a Hugging Face model id.", true);
         return;
       }
-      if (!(navigator as any).gpu && deviceSel.value === "webgpu") {
+      if (!(navigator as any).gpu && device === "webgpu") {
         setLoadStatus(
           "WebGPU unavailable in this browser — switch device to WASM.",
           true,
         );
         return;
       }
-      loadBtn.disabled = true;
-      genBtn.disabled = true;
+      const attempt = runtimeAttempts.get(device) ?? 0;
+      const request = Symbol("load");
+      loadingRequest = request;
+      loadedSelection = null;
+      const previous = generator;
+      let initializing = false;
+      generator = null;
+      clearOutput();
+      updateControls();
       setLoadStatus(`Loading ${id}… (first time downloads weights)`);
       loadBar.style.width = "0%";
       try {
+        if (previous) await previous.dispose();
+        // ONNX Runtime initializes its proxy mode once per module instance.
+        // Keep each device in its own module without changing the HTTP asset.
+        const runtimeUrl = `${TX}#${device}-${attempt}`;
         const {
           pipeline,
           TextStreamer: TS,
+          InterruptableStoppingCriteria: ISC,
           env,
-        } = await import(/* @vite-ignore */ TX);
+        } = await import(/* @vite-ignore */ runtimeUrl);
         TextStreamer = TS;
+        InterruptableStoppingCriteria = ISC;
         env.allowLocalModels = false; // always pull from the HF hub
+        // WASM inference must yield to the UI so Stop can interrupt a running model.
+        env.backends.onnx.wasm.proxy = device === "wasm";
+        initializing = true;
         generator = await pipeline("text-generation", id, {
-          device: deviceSel.value,
+          device,
           dtype,
           progress_callback: (p: any) => {
+            if (loadingRequest !== request) return;
             if (p.status === "progress" && p.total) {
               const pct = Math.round((p.loaded / p.total) * 100);
               loadBar.style.width = pct + "%";
@@ -237,82 +381,128 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
                 `Downloading ${p.file?.split("/").pop() ?? ""} — ${pct}%`,
               );
             } else if (p.status === "ready") {
-              setLoadStatus("");
+              setLoadStatus(`Initializing ${id}…`);
             }
           },
         });
-        loadBar.style.width = "100%";
-        setLoadStatus(`Ready: ${id} on ${deviceSel.value.toUpperCase()}.`);
-        genBtn.disabled = false;
+        loadingRequest = null;
+        if (selectionMatches(selection)) {
+          loadedSelection = selection;
+          loadBar.style.width = "100%";
+          setLoadStatus(`Ready: ${id} on ${device.toUpperCase()}.`);
+        } else {
+          selectionChanged();
+        }
       } catch (e: any) {
+        loadingRequest = null;
+        generator = null;
+        const message = String(e?.message ?? e);
+        const runtimeFailure =
+          initializing &&
+          // The WASM proxy sends errors through structured clone, losing the subclass.
+          (e instanceof WebAssembly.RuntimeError ||
+            /^Aborted\(/i.test(message) ||
+            /onnxruntime|wasm init|no available backend|inference session|create (?:a )?session/i.test(
+              message,
+            ));
+        const exhausted = attempt + 1 >= maxRuntimeAttempts;
+        if (runtimeFailure && !exhausted)
+          runtimeAttempts.set(device, attempt + 1);
+        loadBar.style.width = "0%";
         setLoadStatus(
-          `Load failed: ${e?.message ?? e}. (If it's a CORS/COEP error, the model couldn't be fetched cross-origin.)`,
+          runtimeFailure && exhausted
+            ? `Load failed: ${e?.message ?? e}. Reload this page to retry on this device.`
+            : `Load failed: ${e?.message ?? e}. Check the model ID and network, then retry.`,
           true,
         );
-        generator = null;
       } finally {
-        loadBtn.disabled = false;
+        loadingRequest = null;
+        updateControls();
       }
     });
 
     genBtn.addEventListener("click", async () => {
-      if (!generator) return;
-      stopFlag = false;
-      genBtn.disabled = true;
-      stopBtn.disabled = false;
-      out.textContent = "";
-      tpsEl.textContent = "";
-      ttftEl.textContent = "";
+      if (
+        isBusy() ||
+        !generator ||
+        !loadedSelection ||
+        !selectionMatches(loadedSelection)
+      )
+        return;
+      const temperature = tempInput.valueAsNumber;
+      const max_new_tokens = maxTokensInput.valueAsNumber;
+      if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+        genStatus.textContent = "Enter a temperature between 0 and 2.";
+        return;
+      }
+      if (
+        !Number.isInteger(max_new_tokens) ||
+        max_new_tokens < 16 ||
+        max_new_tokens > 2048
+      ) {
+        genStatus.textContent =
+          "Enter a whole number of new tokens between 16 and 2048.";
+        return;
+      }
+      const run: Generation = { stopped: false, criteria: null };
+      activeRun = run;
+      updateControls();
+      clearOutput();
       genStatus.textContent = "Generating…";
-
-      const prompt = ($("prompt") as HTMLTextAreaElement).value;
-      const temperature =
-        parseFloat(($("temp") as HTMLInputElement).value) || 0.7;
-      const max_new_tokens =
-        parseInt(($("maxtok") as HTMLInputElement).value) || 256;
-      const messages = [{ role: "user", content: prompt }];
-
+      const messages = [{ role: "user", content: promptInput.value }];
       let nTokens = 0;
+      let firstBatchCount = 0;
       const t0 = performance.now();
-      let tFirst = 0;
-      const streamer = new TextStreamer((generator as any).tokenizer, {
-        skip_prompt: true,
-        skip_special_tokens: true,
-        callback_function: (text: string) => {
-          if (stopFlag) return;
-          if (!tFirst) {
-            tFirst = performance.now();
-            ttftEl.textContent = `TTFT ${Math.round(tFirst - t0)} ms`;
-          }
-          out.textContent += text;
-          nTokens++;
-          const secs = (performance.now() - (tFirst || t0)) / 1000;
-          if (secs > 0)
-            tpsEl.textContent = `${(nTokens / secs).toFixed(1)} tok/s`;
-        },
-      });
-
+      let tFirst: number | null = null;
       try {
+        run.criteria = new InterruptableStoppingCriteria();
+        const streamer = new TextStreamer(generator.tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (text: string) => {
+            if (activeRun === run && !run.stopped) out.textContent += text;
+          },
+          token_callback_function: (tokens: bigint[]) => {
+            if (activeRun !== run || run.stopped || !tokens.length) return;
+            const now = performance.now();
+            nTokens += tokens.length;
+            if (tFirst === null) {
+              tFirst = now;
+              firstBatchCount = tokens.length;
+              ttftEl.textContent = `TTFT ${Math.round(tFirst - t0)} ms`;
+            }
+            const secs = (now - tFirst) / 1000;
+            const rate =
+              secs > 0
+                ? ` · ${((nTokens - firstBatchCount) / secs).toFixed(1)} tok/s`
+                : "";
+            tpsEl.textContent = `${nTokens} ${nTokens === 1 ? "token" : "tokens"}${rate}`;
+          },
+        });
         await generator(messages, {
           max_new_tokens,
           do_sample: temperature > 0,
-          temperature: temperature > 0 ? temperature : undefined,
+          ...(temperature > 0 ? { temperature } : {}),
           streamer,
+          stopping_criteria: run.criteria,
         });
-        genStatus.textContent = "Done.";
+        genStatus.textContent = run.stopped ? "Stopped." : "Done.";
       } catch (e: any) {
-        genStatus.textContent = `Error: ${e?.message ?? e}`;
+        genStatus.textContent = run.stopped
+          ? `Stopped (request ended with an error: ${e?.message ?? e})`
+          : `Error: ${e?.message ?? e}`;
       } finally {
-        genBtn.disabled = false;
-        stopBtn.disabled = true;
+        activeRun = null;
+        updateControls();
       }
     });
-
     stopBtn.addEventListener("click", () => {
-      stopFlag = true;
-      genStatus.textContent =
-        "Stopped (current request finishes in the background).";
-      stopBtn.disabled = true;
+      if (!activeRun || activeRun.stopped) return;
+      activeRun.stopped = true;
+      activeRun.criteria.interrupt();
+      genStatus.textContent = "Stopping…";
+      updateControls();
     });
+    updateControls();
   </script>
 </Default>
