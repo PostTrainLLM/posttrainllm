@@ -32,7 +32,8 @@ export async function pipeline(task, id, options) {
   if (id === 'fixture/typo') throw new Error('Could not locate file');
   if (id === 'fixture/abort') {
     initializationFailed = true;
-    throw new WebAssembly.RuntimeError('Aborted(out of memory)');
+    const error = new WebAssembly.RuntimeError('Aborted(out of memory)');
+    throw env.backends.onnx.wasm.proxy ? structuredClone(error) : error;
   }
   if (id === 'fixture/fail') {
     initializationFailed = true;
@@ -336,11 +337,17 @@ async function verifyBoundedRetries(page) {
   await page.locator("#customId").fill("fixture/valid");
   await page.locator("#load").click();
   await finishLoad(page, 9);
+  await page.locator("#customId").fill("fixture/abort");
+  await page.locator("#load").click();
+  await page.waitForFunction(() => !document.querySelector("#load").disabled);
+  assert.match(await page.locator("#loadStatus").textContent(), /Aborted/);
+  await page.locator("#customId").fill("fixture/valid");
+  await page.locator("#load").click();
+  await finishLoad(page, 11);
+  assert.match(await page.locator("#loadStatus").textContent(), /on WASM/);
   await page.locator("#customId").fill("fixture/fail");
-  for (let i = 0; i < 2; i++) {
-    await page.locator("#load").click();
-    await page.waitForFunction(() => !document.querySelector("#load").disabled);
-  }
+  await page.locator("#load").click();
+  await page.waitForFunction(() => !document.querySelector("#load").disabled);
   assert.match(
     await page.locator("#loadStatus").textContent(),
     /Reload this page/,
@@ -348,14 +355,14 @@ async function verifyBoundedRetries(page) {
   await page.locator("#customId").fill("fixture/valid");
   await page.locator("#device").selectOption("webgpu");
   await page.locator("#load").click();
-  await finishLoad(page, 12);
+  await finishLoad(page, 13);
   await page.locator("#customId").fill("fixture/abort");
   await page.locator("#load").click();
   await page.waitForFunction(() => !document.querySelector("#load").disabled);
   assert.match(await page.locator("#loadStatus").textContent(), /Aborted/);
   await page.locator("#customId").fill("fixture/valid");
   await page.locator("#load").click();
-  await finishLoad(page, 14);
+  await finishLoad(page, 15);
   assert.match(await page.locator("#loadStatus").textContent(), /on WEBGPU/);
 }
 

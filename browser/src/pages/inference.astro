@@ -399,7 +399,9 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         const message = String(e?.message ?? e);
         const runtimeFailure =
           initializing &&
+          // The WASM proxy sends errors through structured clone, losing the subclass.
           (e instanceof WebAssembly.RuntimeError ||
+            /^Aborted\(/i.test(message) ||
             /onnxruntime|wasm init|no available backend|inference session|create (?:a )?session/i.test(
               message,
             ));
