@@ -102,6 +102,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
             data-clarity-mask="true"
             placeholder="e.g. onnx-community/gemma-3-1b-it-ONNX"
           />
+          <button type="button" id="useCustom" hidden>Use this model ID</button>
           <p class="note">
             Must be a repo with an <code>onnx/</code> folder (transformers.js format).
             Browse <a
@@ -197,6 +198,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     const $ = (id: string) => document.getElementById(id)!;
     const modelSel = $("model") as HTMLSelectElement;
     const deviceSel = $("device") as HTMLSelectElement;
+    const useCustom = $("useCustom") as HTMLButtonElement;
     const customWrap = $("customWrap") as HTMLDetailsElement;
     const customId = $("customId") as HTMLInputElement;
     const loadBtn = $("load") as HTMLButtonElement;
@@ -256,6 +258,8 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
     }
     function updateControls() {
       const busy = isBusy();
+      useCustom.hidden = !customId.value.trim() || modelSel.value === "__custom__";
+      useCustom.disabled = busy;
       modelSel.disabled =
         deviceSel.disabled =
         customId.disabled =
@@ -293,11 +297,13 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       selectionChanged();
     });
     deviceSel.addEventListener("change", selectionChanged);
-    customId.addEventListener("input", () => {
+    function selectCustomModel() {
       if (isBusy()) return;
       modelSel.value = "__custom__";
       selectionChanged();
-    });
+    }
+    customId.addEventListener("input", selectCustomModel);
+    useCustom.addEventListener("click", selectCustomModel);
     customWrap.addEventListener("toggle", () => {
       if (!customWrap.open || loadedSelection || modelSel.value === "__custom__") return;
       if (isBusy()) {
@@ -324,14 +330,11 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         return;
       }
       const attempt = runtimeAttempts.get(device) ?? 0;
-      if (attempt >= maxRuntimeAttempts) {
-        setLoadStatus("Reload this page to retry on this device.", true);
-        return;
-      }
       const request = Symbol("load");
       loadingRequest = request;
       loadedSelection = null;
       const previous = generator;
+      let initializing = false;
       generator = null;
       clearOutput();
       updateControls();
@@ -353,6 +356,7 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
         env.allowLocalModels = false; // always pull from the HF hub
         // WASM inference must yield to the UI so Stop can interrupt a running model.
         env.backends.onnx.wasm.proxy = device === "wasm";
+        initializing = true;
         generator = await pipeline("text-generation", id, {
           device,
           dtype,
@@ -380,10 +384,14 @@ button.ghost{background:var(--panel-2);border-color:var(--line-strong);color:var
       } catch (e: any) {
         loadingRequest = null;
         generator = null;
-        runtimeAttempts.set(device, attempt + 1);
+        const message = String(e?.message ?? e);
+        const runtimeFailure =
+          initializing && /onnxruntime|wasm init|no available backend|inference session|create session/i.test(message);
+        const exhausted = attempt + 1 >= maxRuntimeAttempts;
+        if (runtimeFailure && !exhausted) runtimeAttempts.set(device, attempt + 1);
         loadBar.style.width = "0%";
         setLoadStatus(
-          attempt + 1 >= maxRuntimeAttempts
+          runtimeFailure && exhausted
             ? `Load failed: ${e?.message ?? e}. Reload this page to retry on this device.`
             : `Load failed: ${e?.message ?? e}. Check the model ID and network, then retry.`,
           true,

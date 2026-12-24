@@ -28,10 +28,11 @@ export async function pipeline(task, id, options) {
   const load = { task, id, device: options.device, dtype: options.dtype, proxy: env.backends.onnx.wasm.proxy, progress: options.progress_callback };
   window.fixture.loads.push(load);
   options.progress_callback({ status: 'progress', loaded: 1, total: 2, file: 'model.onnx' });
-  if (initializationFailed) throw new Error('cached initialization failure');
+  if (initializationFailed) throw new Error('cached WASM initialization failure');
+  if (id === 'fixture/typo') throw new Error('Could not locate file');
   if (id === 'fixture/fail') {
     initializationFailed = true;
-    throw new Error('controlled load failure');
+    throw new Error('controlled load failure: WASM initialization');
   }
   await new Promise(resolve => { load.finish = resolve; });
   const generator = async (messages, options) => {
@@ -311,6 +312,31 @@ async function verifyDeviceSwitch(page) {
   );
 }
 
+async function verifyBoundedRetries(page) {
+  await page.locator("#useCustom").click();
+  assert.equal(await page.locator("#model").inputValue(), "__custom__");
+  for (let i = 0; i < 4; i++) {
+    await page.locator("#customId").fill("fixture/typo");
+    await page.locator("#load").click();
+    await page.waitForFunction(() => !document.querySelector("#load").disabled);
+    assert.match(await page.locator("#loadStatus").textContent(), /Could not locate file/);
+  }
+  await page.locator("#customId").fill("fixture/valid");
+  await page.locator("#load").click();
+  await finishLoad(page, 9);
+  await page.locator("#customId").fill("fixture/fail");
+  for (let i = 0; i < 2; i++) {
+    await page.locator("#load").click();
+    await page.waitForFunction(() => !document.querySelector("#load").disabled);
+  }
+  assert.match(await page.locator("#loadStatus").textContent(), /Reload this page/);
+  await page.locator("#customId").fill("fixture/valid");
+  await page.locator("#device").selectOption("webgpu");
+  await page.locator("#load").click();
+  await finishLoad(page, 12);
+  assert.match(await page.locator("#loadStatus").textContent(), /on WEBGPU/);
+}
+
 await test("inference selection, generation, cancellation and late progress", async () => {
   const browser = await chromium.launch({
     channel: process.platform === "darwin" ? "chrome" : undefined,
@@ -330,6 +356,7 @@ await test("inference selection, generation, cancellation and late progress", as
     await verifyGeneration(page);
     await verifyInvalidationAndFailures(page);
     await verifyDeviceSwitch(page);
+    await verifyBoundedRetries(page);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,
