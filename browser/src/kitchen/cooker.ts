@@ -4,19 +4,8 @@
 import { preparedBatch } from "./article";
 import { cookingCorpus, kitchenConfig, kitchenModelFile } from "./cook-model";
 import type { FromWorker, ToWorker } from "../types";
+import { trackKitchenEvent } from "./kitchen-events";
 
-type KitchenEvent =
-  | "cook_completed"
-  | "table_generated"
-  | "checkpoint_exported"
-  | "kitchen_completed";
-
-function trackKitchenEvent(event: KitchenEvent) {
-  const { appHealth } = window as Window & {
-    appHealth?: { track: (event: KitchenEvent) => void };
-  };
-  appHealth?.track(event);
-}
 const el = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);

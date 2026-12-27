@@ -7,6 +7,11 @@ await mkdir(
 import assertEqual from "node:assert/strict";
 import { chromium } from "playwright";
 import { writeFile, readFile } from "node:fs/promises";
+const origin = new URL(process.env.KITCHEN_URL || "http://127.0.0.1:4173")
+  .origin;
+const local = ["127.0.0.1", "localhost", "[::1]"].includes(
+  new URL(origin).hostname,
+);
 const live = process.env.LIVE_COOK === "1";
 const browser = await chromium.launch({
   headless: true,
@@ -25,6 +30,7 @@ const assert = (value, message) => {
 try {
   for (const width of live ? [390, 768, 1440] : [1366, 390]) {
     const context = await browser.newContext({
+      serviceWorkers: "block",
       viewport: {
         width,
         height:
@@ -38,6 +44,20 @@ try {
       },
       reducedMotion: "reduce",
     });
+    // Only the loopback fixture can exercise the participant path. No
+    // production origin receives this override or any synthetic outcomes.
+    if (local) {
+      await context.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin
+          ? route.continue()
+          : route.abort(),
+      );
+      await context.addInitScript((expectedOrigin) => {
+        if (location.origin === expectedOrigin && window === window.top) {
+          Object.defineProperty(navigator, "webdriver", { value: false });
+        }
+      }, origin);
+    }
     // Observe the tracker API without counting these fixtures as visitor activity.
     await context.route("https://ingest.sassmaker.com/**", (route) =>
       route.abort(),
@@ -138,9 +158,7 @@ try {
     );
     const page = await context.newPage();
     page.on("pageerror", (e) => report.errors.push(e.message));
-    await page.goto(
-      `${process.env.KITCHEN_URL || "http://127.0.0.1:4173"}/articles/how-to-cook-an-llm`,
-    );
+    await page.goto(`${origin}/articles/how-to-cook-an-llm`);
     const trackedEvents = () => page.evaluate(() => window.kitchenEvents);
     assertEqual.deepEqual(await trackedEvents(), []);
     assertEqual.equal(
@@ -189,7 +207,10 @@ try {
       (await page.locator("#cook-loss").textContent()) !== "—",
       "No actual progress",
     );
-    assertEqual.deepEqual(await trackedEvents(), [["cook_completed"]]);
+    assertEqual.deepEqual(
+      await trackedEvents(),
+      local ? [["cook_completed"]] : [],
+    );
     const stoveNav = await page.locator("#scene-controls").boundingBox();
     await page.screenshot({
       path: `${process.env.KITCHEN_EVIDENCE_DIR || "../artifacts/design/llm-kitchen"}/stove-ready-${width}.png`,
@@ -219,7 +240,10 @@ try {
         await page.evaluate(() => window.__cookingMessages),
         before,
       );
-      assertEqual.deepEqual(await trackedEvents(), [["cook_completed"]]);
+      assertEqual.deepEqual(
+        await trackedEvents(),
+        local ? [["cook_completed"]] : [],
+      );
       await page.locator('[data-journey-link][href="#base-recipe"]').click();
       await page.locator("#reset-cook").click();
       await page.locator("#stop-cook").click();
@@ -274,7 +298,7 @@ try {
       ["kitchen_completed"],
       ["checkpoint_exported"],
     ];
-    assertEqual.deepEqual(await trackedEvents(), expectedEvents);
+    assertEqual.deepEqual(await trackedEvents(), local ? expectedEvents : []);
     const controls = await page.locator("#send-chat").boundingBox();
     const nav = await page.locator("#scene-controls").boundingBox();
     console.log({ width, controls, nav });
@@ -332,7 +356,7 @@ try {
         "Failed runtime retained a dead composer",
       );
     }
-    assertEqual.deepEqual(await trackedEvents(), expectedEvents);
+    assertEqual.deepEqual(await trackedEvents(), local ? expectedEvents : []);
     await page.reload();
     assertEqual.deepEqual(await trackedEvents(), []);
     assert(

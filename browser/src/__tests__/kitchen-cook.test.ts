@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { trackKitchenEvent } from "../kitchen/kitchen-events";
+import { describe, expect, it, vi } from "vitest";
 import {
   cookingCorpus,
   kitchenConfig,
@@ -33,5 +34,29 @@ describe("actual cooking contract", () => {
     expect(new Uint8Array(buf.slice(12 + length))).toEqual(
       new Uint8Array(state),
     );
+  });
+});
+
+describe("kitchen completion actors", () => {
+  it.each([
+    [false, "", true],
+    [false, "?utm_source=recipe", true],
+    [true, "", false],
+    [false, "?fleet_qa=1", false],
+    [false, "?fleet_internal=1", false],
+    [false, "?fleet_qa=0&fleet_qa=1", false],
+  ] as const)("webdriver=%s search=%s", (webdriver, search, eligible) => {
+    const track = vi.fn();
+    vi.stubGlobal("window", {
+      navigator: { webdriver },
+      location: { search },
+      appHealth: { track },
+    });
+    try {
+      trackKitchenEvent("cook_completed");
+      expect(track.mock.calls).toEqual(eligible ? [["cook_completed"]] : []);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
