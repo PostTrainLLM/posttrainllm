@@ -121,7 +121,7 @@ def _run_server(
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
-DEFAULT_TOOL_COUNT = 28
+DEFAULT_TOOL_COUNT = 6
 
 
 def _check_modern() -> None:
@@ -132,7 +132,28 @@ def _check_modern() -> None:
         responses[0]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
         == "posttrainllm-local"
     )
-    names = {tool["name"] for tool in responses[1]["result"]["tools"]}
+    import server
+
+    tools = responses[1]["result"]["tools"]
+    assert len(tools) == DEFAULT_TOOL_COUNT
+    assert {tool["name"] for tool in tools} == set(server.TOOL_VIEWS) - {"read_factory"}
+    names = set()
+    for tool in tools:
+        schema = tool["inputSchema"]
+        assert schema["minProperties"] == schema["maxProperties"] == 1
+        assert schema["additionalProperties"] is False
+        for key, nested in schema["properties"].items():
+            name = server.TOOL_VIEWS[tool["name"]][1][key]
+            assert name not in names
+            names.add(name)
+            assert nested == {
+                **server.TOOL_SCHEMAS[name],
+                "description": nested["description"],
+            }
+            assert server.TOOL_HANDLERS[name]
+            assert server._tool_dispatch(
+                {"name": tool["name"], "arguments": {key: {"invalid_key": True}}}
+            ) == server._tool_call(name, {"invalid_key": True})
     assert names == {
         "list_recipes",
         "get_recipe",
@@ -196,6 +217,40 @@ def _check_modern() -> None:
     assert responses[13]["result"]["isError"] is True
 
 
+def _check_grouped_calls() -> None:
+    meta = _modern_requests()[0]["_meta"]
+    calls = [
+        ("explore_learning", {"recipes": {}}),
+        ("list_recipes", {}),
+        ("explore_learning", {"recipes": {}, "path": {}}),
+        ("explore_learning", {}),
+        ("explore_learning", {"recipes": []}),
+        ("explore_learning", {"run": {}}),
+        ("read_factory", {}),
+        ("read_factory", {"runs": {}}),
+        ("read_factory", {"run": {"run_id": "disabled"}}),
+    ]
+    replies = _run_server(
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "tools/call",
+                "_meta": meta,
+                "params": {"name": name, "arguments": args},
+            }
+            for i, (name, args) in enumerate(calls, 1)
+        ]
+    )
+    assert len(replies) == len(calls)
+    assert replies[0]["result"] == replies[1]["result"]
+    assert replies[0]["result"]["structuredContent"]["recipes"]
+    assert all(r["result"]["isError"] for r in replies[2:])
+    assert replies[5]["result"]["content"][0]["text"] == "Unknown option."
+    for reply in replies[6:]:
+        assert reply["result"]["content"][0]["text"] == "Unknown tool."
+
+
 def _check_current_protocol_envelope() -> None:
     meta = _modern_requests()[0]["_meta"]
     bad_meta = {**meta, "io.modelcontextprotocol/protocolVersion": "1900-01-01"}
@@ -221,7 +276,7 @@ def _check_current_protocol_envelope() -> None:
         result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]
         == "posttrainllm-local"
     )
-    assert "browse_saved_evaluations" in {
+    assert "explore_evaluations" in {
         tool["name"] for tool in listing["result"]["tools"]
     }
     assert len(recipes["result"]["structuredContent"]["recipes"]) == 18
@@ -1702,7 +1757,7 @@ def _check_factory_runs() -> None:
         _seed_factory_run_fixtures(root)
         requests = _factory_run_requests(meta)
         list_request = {**_modern_requests()[1], "id": 100}
-        factory_tools = {"list_factory_runs", "get_factory_run"}
+        factory_tools = {"read_factory"}
         disabled = _run_server([list_request, requests[0], requests[8]], server)
         disabled_tools = {tool["name"] for tool in disabled[0]["result"]["tools"]}
         assert disabled_tools.isdisjoint(factory_tools)
@@ -1714,7 +1769,7 @@ def _check_factory_runs() -> None:
         enabled = _run_server([list_request, *requests], server, FACTORY_OPT_IN)
         enabled_tools = {tool["name"] for tool in enabled[0]["result"]["tools"]}
         assert enabled_tools == disabled_tools | factory_tools
-        assert len(enabled_tools) == DEFAULT_TOOL_COUNT + 2
+        assert len(enabled_tools) == DEFAULT_TOOL_COUNT + 1
         _assert_factory_run_responses(enabled[1:])
 
         legacy_requests = [
@@ -1825,7 +1880,7 @@ def _check_factory_scorecards() -> None:
             [listing, *requests], server, FACTORY_OPT_IN, "--local-factory-scorecards"
         )
         names = {entry["name"] for entry in enabled[0]["result"]["tools"]}
-        assert tool in names and len(names) == DEFAULT_TOOL_COUNT + 3
+        assert tool in names and len(names) == DEFAULT_TOOL_COUNT + 2
         expected = {
             "run_id": "fixture-comparable",
             "baseline": {"score": 0.25, "passed": False},
@@ -2387,6 +2442,7 @@ def _check_native_gallery_sample() -> None:
 
 def main() -> int:
     _check_modern()
+    _check_grouped_calls()
     _check_current_protocol_envelope()
     _check_training_log_tool()
     _check_training_log_comparison()

@@ -238,7 +238,7 @@ TOOLS = [
             "properties": {
                 "recipe_id": {
                     "type": "string",
-                    "description": "An ID returned by list_recipes.",
+                    "description": "An ID from the recipes option of explore_learning.",
                 }
             },
             "required": ["recipe_id"],
@@ -264,7 +264,7 @@ TOOLS = [
             "properties": {
                 "path_id": {
                     "type": "string",
-                    "description": "An ID returned by list_learning_paths.",
+                    "description": "An ID from the paths option of explore_learning.",
                 }
             },
             "required": ["path_id"],
@@ -735,7 +735,7 @@ TOOLS = [
     },
     {
         "name": "get_factory_run",
-        "description": "Read sanitized lifecycle status for one run ID returned by list_factory_runs.",
+        "description": "Read sanitized lifecycle status for one run ID returned by the runs option.",
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": FACTORY_RUN_INPUT_SCHEMA,
     },
@@ -2755,16 +2755,129 @@ def _discover(request_id: Any, params_metadata: bool) -> dict[str, Any]:
     return response
 
 
+# Only catalogued reads share a view. Optional native, HTTP status and
+# scorecard tools keep their separate contracts and opt-in checks.
+TOOL_VIEWS = {
+    "explore_learning": (
+        "Find recipes, learning paths and study materials",
+        {
+            "recipes": "list_recipes",
+            "recipe": "get_recipe",
+            "paths": "list_learning_paths",
+            "path": "get_learning_path",
+            "sessions": "browse_learning_sessions",
+            "studies": "browse_studies",
+            "artifacts": "browse_learning_artifacts",
+            "inspirations": "browse_inspirations",
+        },
+    ),
+    "read_experiments": (
+        "Find experiments, outcomes and pinned evidence",
+        {
+            "search": "list_experiments",
+            "detail": "get_experiment",
+            "evidence": "read_experiment_evidence",
+            "reports": "browse_report_cards",
+        },
+    ),
+    "explore_evaluations": (
+        "Read benchmarks, replays and saved evaluation scores",
+        {
+            "benchmarks": "browse_benchmarks",
+            "replay": "inspect_benchmark_replay",
+            "scores": "browse_saved_evaluations",
+        },
+    ),
+    "browse_releases": (
+        "Browse gallery models, rankings, artifacts and Mac releases",
+        {
+            "gallery": "browse_gallery_catalog",
+            "rankings": "browse_gallery_leaderboard",
+            "artifacts": "browse_public_artifacts",
+            "mac": "get_mac_release",
+        },
+    ),
+    "prepare_playground": (
+        "Inspect a checkpoint or prepare training inputs without starting a run",
+        {
+            "checkpoint": "inspect_playground_checkpoint",
+            "presets": "browse_playground_training_presets",
+            "estimate": "estimate_playground_training",
+            "config": "prepare_playground_config_link",
+            "kitchen": "prepare_kitchen_data",
+        },
+    ),
+    "analyze_traces": (
+        "Summarize supplied training logs, inference traces or SAE timelines",
+        {
+            "training": "summarize_training_log",
+            "compare": "compare_training_logs",
+            "inference": "summarize_inference_trace",
+            "sae": "summarize_sae_timeline",
+        },
+    ),
+    "read_factory": (
+        "Read local factory run status",
+        {
+            "runs": "list_factory_runs",
+            "run": "get_factory_run",
+        },
+    ),
+}
+
+
+def _visible_tools() -> list[dict[str, Any]]:
+    available = {t["name"]: t for t in TOOLS if _tool_is_available(t["name"])}
+    visible = []
+    for name, (description, choices) in TOOL_VIEWS.items():
+        properties = {}
+        for key, operation in choices.items():
+            if tool := available.pop(operation, None):
+                properties[key] = {
+                    **tool["inputSchema"],
+                    "description": tool["description"],
+                }
+        if properties:
+            visible.append(
+                {
+                    "name": name,
+                    "description": description
+                    + ". Supply exactly one named option with its arguments.",
+                    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": properties,
+                        "additionalProperties": False,
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                    },
+                }
+            )
+    return [*visible, *available.values()]
+
+
 def _tool_list(_: Any) -> dict[str, Any]:
     return {
         "resultType": "complete",
-        "tools": [tool for tool in TOOLS if _tool_is_available(tool["name"])],
+        "tools": _visible_tools(),
     }
 
 
 def _tool_dispatch(params: Any) -> dict[str, Any]:
     params = params if isinstance(params, dict) else {}
-    return _tool_call(params.get("name"), params.get("arguments", {}))
+    name = params.get("name")
+    arguments = params.get("arguments", {})
+    if isinstance(name, str) and name in TOOL_VIEWS:
+        choices = TOOL_VIEWS[name][1]
+        if not any(_tool_is_available(operation) for operation in choices.values()):
+            return _tool_error("Unknown tool.")
+        if not isinstance(arguments, dict) or len(arguments) != 1:
+            return _tool_error("Supply exactly one named option.")
+        key, arguments = next(iter(arguments.items()))
+        if key not in choices:
+            return _tool_error("Unknown option.")
+        name = choices[key]
+    return _tool_call(name, arguments)
 
 
 def _ping(_: Any) -> dict[str, Any]:

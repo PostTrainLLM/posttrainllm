@@ -19,6 +19,15 @@ const SMOKE = fileURLToPath(new URL("./smoke.py", import.meta.url));
 const REPO = path.resolve(path.dirname(SERVER), "../..");
 const SAE_TOOL = "summarize_sae_timeline";
 
+function assertSaeDiscovery(listing) {
+  const listed = listing.result.tools.find(
+    (tool) => tool.name === "analyze_traces",
+  );
+  assert.ok(listed.inputSchema.properties.sae);
+  assert.equal(listed.annotations.readOnlyHint, true);
+  assert.equal(listed.annotations.openWorldHint, false);
+}
+
 test("SAE tool reads ordered checkpoint metrics and omits artifact locations", () => {
   const metric = (step, mse, group) => ({
     step,
@@ -83,9 +92,7 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
     .trim()
     .split("\n")
     .map(JSON.parse);
-  const listed = listing.result.tools.find((tool) => tool.name === SAE_TOOL);
-  assert.equal(listed.annotations.readOnlyHint, true);
-  assert.equal(listed.annotations.openWorldHint, false);
+  assertSaeDiscovery(listing);
   assert.equal(all.result.structuredContent.selected_group, null);
   assert.deepEqual(
     all.result.structuredContent.rows.map(({ step, mse }) => [step, mse]),
@@ -176,8 +183,8 @@ test("client-style stdio config launches the local server and reads synthetic ru
         method: "tools/call",
         _meta: metadata,
         params: {
-          name: "get_factory_run",
-          arguments: { run_id: "synthetic-client-run" },
+          name: "read_factory",
+          arguments: { run: { run_id: "synthetic-client-run" } },
         },
       },
     ];
@@ -202,8 +209,8 @@ test("client-style stdio config launches the local server and reads synthetic ru
     );
     assert.deepEqual(responses[0].result.protocolVersions, ["2026-07-28"]);
     const tools = new Set(responses[1].result.tools.map((tool) => tool.name));
-    assert.ok(tools.has("list_factory_runs"));
-    assert.ok(tools.has("get_factory_run"));
+    assert.ok(tools.has("read_factory"));
+    assert.ok(!tools.has("get_factory_run"));
     assert.deepEqual(responses[2].result.structuredContent.run, {
       run_id: "synthetic-client-run",
       revision: 3,
@@ -286,7 +293,7 @@ test(
 
     const listed = await request("tools/list", {});
     const tool = listed.result.tools.find(
-      (entry) => entry.name === "summarize_training_log",
+      (entry) => entry.name === "analyze_traces",
     );
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -308,8 +315,8 @@ test(
       .map((entry) => JSON.stringify(entry))
       .join("\n");
     const response = await request("tools/call", {
-      name: "summarize_training_log",
-      arguments: { jsonl: payload },
+      name: "analyze_traces",
+      arguments: { training: { jsonl: payload } },
     });
     const summary = response.result.structuredContent.summary;
     assert.equal(summary.status, "completed");
