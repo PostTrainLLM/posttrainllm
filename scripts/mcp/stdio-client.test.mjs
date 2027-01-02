@@ -83,7 +83,9 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
     .trim()
     .split("\n")
     .map(JSON.parse);
-  const listed = listing.result.tools.find((tool) => tool.name === "analyze_traces");
+  const listed = listing.result.tools.find(
+    (tool) => tool.name === "analyze_traces",
+  );
   assert.ok(listed.inputSchema.properties.sae);
   assert.equal(listed.annotations.readOnlyHint, true);
   assert.equal(listed.annotations.openWorldHint, false);

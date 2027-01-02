@@ -2868,10 +2868,15 @@ def _tool_dispatch(params: Any) -> dict[str, Any]:
     name = params.get("name")
     arguments = params.get("arguments", {})
     if isinstance(name, str) and name in TOOL_VIEWS:
+        choices = TOOL_VIEWS[name][1]
+        if not any(_tool_is_available(operation) for operation in choices.values()):
+            return _tool_error("Unknown tool.")
         if not isinstance(arguments, dict) or len(arguments) != 1:
             return _tool_error("Supply exactly one named option.")
         key, arguments = next(iter(arguments.items()))
-        name = TOOL_VIEWS[name][1].get(key)
+        if key not in choices:
+            return _tool_error("Unknown option.")
+        name = choices[key]
     return _tool_call(name, arguments)
 
 

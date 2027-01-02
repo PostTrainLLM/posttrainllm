@@ -226,6 +226,7 @@ def _check_grouped_calls() -> None:
         ("explore_learning", {}),
         ("explore_learning", {"recipes": []}),
         ("explore_learning", {"run": {}}),
+        ("read_factory", {}),
         ("read_factory", {"runs": {}}),
         ("read_factory", {"run": {"run_id": "disabled"}}),
     ]
@@ -245,6 +246,9 @@ def _check_grouped_calls() -> None:
     assert replies[0]["result"] == replies[1]["result"]
     assert replies[0]["result"]["structuredContent"]["recipes"]
     assert all(r["result"]["isError"] for r in replies[2:])
+    assert replies[5]["result"]["content"][0]["text"] == "Unknown option."
+    for reply in replies[6:]:
+        assert reply["result"]["content"][0]["text"] == "Unknown tool."
 
 
 def _check_current_protocol_envelope() -> None:

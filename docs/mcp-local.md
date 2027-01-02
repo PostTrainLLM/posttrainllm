@@ -23,7 +23,8 @@ Start it from a local client using the repository's Python 3 interpreter:
 The stdio JSON-RPC server advertises six tools by default. Supply one named
 option with its own argument object per call. For example,
 `{"name":"explore_learning","arguments":{"recipes":{}}}` lists recipes.
-Existing calls using the individual operation names below remain supported.
+Pass the option inside the tool arguments. Older clients can continue calling
+individual operations such as `list_recipes` with their original arguments.
 
 | Tool | Options |
 | --- | --- |
