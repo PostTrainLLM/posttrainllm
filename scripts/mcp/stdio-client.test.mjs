@@ -19,6 +19,15 @@ const SMOKE = fileURLToPath(new URL("./smoke.py", import.meta.url));
 const REPO = path.resolve(path.dirname(SERVER), "../..");
 const SAE_TOOL = "summarize_sae_timeline";
 
+function assertSaeDiscovery(listing) {
+  const listed = listing.result.tools.find(
+    (tool) => tool.name === "analyze_traces",
+  );
+  assert.ok(listed.inputSchema.properties.sae);
+  assert.equal(listed.annotations.readOnlyHint, true);
+  assert.equal(listed.annotations.openWorldHint, false);
+}
+
 test("SAE tool reads ordered checkpoint metrics and omits artifact locations", () => {
   const metric = (step, mse, group) => ({
     step,
@@ -83,12 +92,7 @@ test("SAE tool reads ordered checkpoint metrics and omits artifact locations", (
     .trim()
     .split("\n")
     .map(JSON.parse);
-  const listed = listing.result.tools.find(
-    (tool) => tool.name === "analyze_traces",
-  );
-  assert.ok(listed.inputSchema.properties.sae);
-  assert.equal(listed.annotations.readOnlyHint, true);
-  assert.equal(listed.annotations.openWorldHint, false);
+  assertSaeDiscovery(listing);
   assert.equal(all.result.structuredContent.selected_group, null);
   assert.deepEqual(
     all.result.structuredContent.rows.map(({ step, mse }) => [step, mse]),
