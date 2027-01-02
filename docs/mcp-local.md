@@ -20,27 +20,19 @@ Start it from a local client using the repository's Python 3 interpreter:
 }
 ```
 
-The server uses MCP's stdio JSON-RPC transport and advertises 27 tools by default:
+The stdio JSON-RPC server advertises six tools by default. Supply one named
+option with its own argument object per call. For example,
+`{"name":"explore_learning","arguments":{"recipes":{}}}` lists recipes.
+Existing calls using the individual operation names below remain supported.
 
-- `list_recipes` and `get_recipe`
-- `list_learning_paths`, `get_learning_path`, and `browse_learning_sessions`
-- `list_experiments` and `get_experiment`
-- `read_experiment_evidence`
-- `browse_studies` and `browse_learning_artifacts`
-- `browse_benchmarks`
-- `inspect_benchmark_replay`
-- `browse_saved_evaluations`
-- `browse_gallery_catalog` and `browse_gallery_leaderboard`
-- `inspect_playground_checkpoint`
-- `browse_playground_training_presets`, `estimate_playground_training`, and `prepare_playground_config_link`
-- `prepare_kitchen_data`
-- `browse_public_artifacts`
-- `browse_inspirations`
-- `get_mac_release`
-- `browse_report_cards`
-- `summarize_training_log` and `compare_training_logs`
-- `summarize_inference_trace`
-- `summarize_sae_timeline`
+| Tool | Options |
+| --- | --- |
+| `explore_learning` | recipes, recipe, paths, path, sessions, studies, artifacts, inspirations |
+| `read_experiments` | search, detail, evidence, reports |
+| `explore_evaluations` | benchmarks, replay, scores |
+| `browse_releases` | gallery, rankings, artifacts, mac |
+| `prepare_playground` | checkpoint, presets, estimate, config, kitchen |
+| `analyze_traces` | training, compare, inference, sae |
 
 Experiment search supports keyword, family, status, and pagination. Each
 record links to its public dossier. Detail results include the recorded outcome,
@@ -180,8 +172,8 @@ latest-checkpoint summary for the returned scope and omits checkpoint paths and
 SAE sidecar paths.
 
 To use the Runs hub lifecycle view, add `--local-factory-status` to the local
-client's arguments after the server path. This enables `list_factory_runs`
-and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
+client's arguments after the server path. This enables `read_factory` with
+`runs` and `run` options, backed by `list_factory_runs` and `get_factory_run` for the fixed `runs/` directory of that checkout. They read only bounded
 `run-status.json` metadata and return phase, revision, timestamp, stale status,
 and a machine-readable failure code when present. Free-text failure summaries
 are withheld. They never read run configs,
